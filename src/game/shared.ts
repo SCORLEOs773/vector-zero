@@ -2,7 +2,7 @@ import { Vector3 } from "three";
 import { BLOCKS } from "./World";
 
 // Updated every frame by Player.tsx so bots know where you are
-export const playerPos = new Vector3(0, 1, 8);
+export const playerPos = new Vector3(0, 1, 42);
 
 // Does the segment A->B cross the box? (slab method)
 function segmentHitsBox(

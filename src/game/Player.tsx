@@ -15,10 +15,10 @@ const GROUND_CHECK_DIST = 1.05;
 const STEP_INTERVAL = 0.36;
 
 const SPAWNS: [number, number, number][] = [
-  [0, 3, 8],
-  [-20, 3, 20],
-  [20, 3, 20],
-  [-24, 3, -24],
+  [0, 3, 42],
+  [-30, 3, 42],
+  [30, 3, 42],
+  [0, 3, 32],
 ];
 
 const forward = new Vector3();
@@ -104,7 +104,7 @@ export default function Player() {
   return (
     <RigidBody
       ref={body}
-      position={[0, 3, 8]}
+      position={[0, 3, 42]}
       enabledRotations={[false, false, false]}
       colliders={false}
       linearDamping={0.5}

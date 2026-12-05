@@ -3,24 +3,37 @@ import { useFrame } from "@react-three/fiber";
 import type { Group, Mesh } from "three";
 import { useGame, TARGET_HP } from "./store";
 import { playerPos, hasLineOfSight, pushOutOfBlocks } from "./shared";
+import { BLOCKS } from "./World";
 import { playEnemyShot } from "../audio/audio";
+import Humanoid from "./Humanoid";
 
 const WALK = 2.5;
 const CHASE = 4;
 const STRAFE = 2.2;
-const SIGHT = 40;
+const SIGHT = 50;
 const KEEP_DIST = 9;
 const REACTION = 0.45; // seconds before a bot starts shooting after spotting you
 const FIRE_EVERY = 0.8;
 const DAMAGE = 10;
 const BOT_EYE = 1.6;
-const PLAYER_EYE = 0.7; // player's eye is this far above the capsule center
-const LIMIT = 28.4;
+const PLAYER_EYE = 0.7;
+const LIMIT = 48.4;
 
 type Props = { id: string; home: [number, number, number] };
 
+// Pick a patrol point that isn't inside cover
 function randomWaypoint(): [number, number] {
-  return [(Math.random() - 0.5) * 48, (Math.random() - 0.5) * 48];
+  for (let i = 0; i < 12; i++) {
+    const x = (Math.random() - 0.5) * 88;
+    const z = (Math.random() - 0.5) * 88;
+    const blocked = BLOCKS.some(
+      (b) =>
+        Math.abs(x - b.pos[0]) < b.size[0] / 2 + 1.5 &&
+        Math.abs(z - b.pos[2]) < b.size[2] / 2 + 1.5,
+    );
+    if (!blocked) return [x, z];
+  }
+  return [0, 10];
 }
 
 export default function Bot({ id, home }: Props) {
@@ -30,7 +43,7 @@ export default function Bot({ id, home }: Props) {
 
   const group = useRef<Group>(null);
   const flash = useRef<Mesh>(null);
-  const init = useRef(false);
+  const walk = useRef(0);
   const wasDead = useRef(false);
   const lastHp = useRef(TARGET_HP);
   const alert = useRef(0);
@@ -49,17 +62,11 @@ export default function Bot({ id, home }: Props) {
     const st = useGame.getState();
     const curHp = st.targetHp[id] ?? TARGET_HP;
 
-    if (!init.current) {
-      init.current = true;
-      g.position.set(home[0], 0, home[2]);
-    }
-
     if (curHp <= 0) {
       wasDead.current = true;
       return;
     }
     if (wasDead.current) {
-      // Just respawned
       wasDead.current = false;
       g.position.set(home[0], 0, home[2]);
       lastHp.current = TARGET_HP;
@@ -68,7 +75,8 @@ export default function Bot({ id, home }: Props) {
       cooldown.current = 1;
     }
 
-    // Got shot? Become alert.
+    walk.current = 0;
+
     if (curHp < lastHp.current) alert.current = 5;
     lastHp.current = curHp;
     alert.current = Math.max(0, alert.current - dt);
@@ -79,6 +87,7 @@ export default function Bot({ id, home }: Props) {
     const dist = Math.max(0.001, Math.hypot(dx, dz));
 
     const move = (mx: number, mz: number, speed: number) => {
+      walk.current = speed / CHASE;
       p.x += mx * speed * dt;
       p.z += mz * speed * dt;
       pushOutOfBlocks(p, 0.5);
@@ -86,7 +95,6 @@ export default function Bot({ id, home }: Props) {
       p.z = Math.max(-LIMIT, Math.min(LIMIT, p.z));
     };
 
-    // Can this bot see the player?
     let canSee = false;
     if (!st.dead && dist < SIGHT) {
       const fx = Math.sin(g.rotation.y);
@@ -115,7 +123,6 @@ export default function Bot({ id, home }: Props) {
       if (dist > KEEP_DIST) {
         move(nx, nz, CHASE);
       } else {
-        // Strafe sideways, flipping direction now and then
         strafeT.current -= dt;
         if (strafeT.current <= 0) {
           strafeDir.current = Math.random() < 0.5 ? -1 : 1;
@@ -124,7 +131,6 @@ export default function Bot({ id, home }: Props) {
         move(nz * strafeDir.current, -nx * strafeDir.current, STRAFE);
       }
 
-      // Shooting
       cooldown.current -= dt;
       if (seen.current >= REACTION && cooldown.current <= 0) {
         cooldown.current = FIRE_EVERY * (0.8 + Math.random() * 0.4);
@@ -134,12 +140,10 @@ export default function Bot({ id, home }: Props) {
         if (Math.random() < chance) st.damagePlayer(DAMAGE);
       }
     } else if (alert.current > 0 && !st.dead) {
-      // Hunt toward the player's last known direction
       seen.current = 0;
       g.rotation.y = Math.atan2(dx, dz);
       move(dx / dist, dz / dist, CHASE);
     } else {
-      // Patrol
       seen.current = 0;
       wpT.current -= dt;
       const wx = wp.current[0] - p.x;
@@ -147,59 +151,35 @@ export default function Bot({ id, home }: Props) {
       const wd = Math.hypot(wx, wz);
       if (wd < 1 || wpT.current <= 0) {
         wp.current = randomWaypoint();
-        wpT.current = 6;
+        wpT.current = 8;
       } else {
         g.rotation.y = Math.atan2(wx, wz);
         move(wx / wd, wz / wd, WALK);
       }
     }
 
-    // Muzzle flash
     flashT.current = Math.max(0, flashT.current - dt);
     if (flash.current) flash.current.visible = flashT.current > 0;
   });
 
   return (
     // Forward direction of the bot is local +Z
-    <group ref={group} userData={{ targetId: id }}>
+    <group
+      ref={group}
+      position={[home[0], 0, home[2]]}
+      userData={{ targetId: id }}
+    >
       {alive && (
         <>
-          {/* body */}
-          <mesh position={[0, 0.8, 0]} castShadow>
-            <boxGeometry args={[0.9, 1.6, 0.5]} />
-            <meshStandardMaterial
-              color="#2a0f3a"
-              emissive="#ff2fd6"
-              emissiveIntensity={glow}
-            />
-          </mesh>
-          {/* head */}
-          <mesh position={[0, 1.95, 0]} userData={{ part: "head" }} castShadow>
-            <sphereGeometry args={[0.3, 16, 16]} />
-            <meshStandardMaterial
-              color="#2a0f3a"
-              emissive="#ff8ae9"
-              emissiveIntensity={glow}
-            />
-            {/* visor (counts as head) */}
-            <mesh position={[0, 0.03, 0.26]}>
-              <boxGeometry args={[0.36, 0.08, 0.06]} />
-              <meshBasicMaterial color="#ffe14d" toneMapped={false} />
-            </mesh>
-          </mesh>
-          {/* gun */}
-          <mesh position={[0.35, 1.1, 0.4]}>
-            <boxGeometry args={[0.08, 0.1, 0.55]} />
-            <meshStandardMaterial color="#0d1224" />
-          </mesh>
+          <Humanoid walk={walk} glow={glow} />
           {/* muzzle flash */}
           <mesh
             ref={flash}
-            position={[0.35, 1.1, 0.8]}
+            position={[0.3, 1.5, 1.2]}
             visible={false}
             userData={{ noHit: true }}
           >
-            <sphereGeometry args={[0.12, 8, 8]} />
+            <sphereGeometry args={[0.14, 8, 8]} />
             <meshBasicMaterial color="#ffb0f0" toneMapped={false} />
           </mesh>
         </>
