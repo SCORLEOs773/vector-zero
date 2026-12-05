@@ -185,6 +185,28 @@ export function playMatchEnd() {
   tone(sfxGain, t + 0.36, "triangle", 784, 784, 0.5, 0.35);
 }
 
+export function playBeep(high = false) {
+  if (!ctx) return;
+  const f = high ? 1760 : 1320;
+  tone(sfxGain, ctx.currentTime, "square", f, f, 0.08, 0.2);
+}
+
+export function playBoom() {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  noise(sfxGain, t, 1.2, "lowpass", 500, 1.0, 0.5);
+  tone(sfxGain, t, "sine", 120, 25, 1.2, 0.9);
+}
+
+export function playRoundEnd(win: boolean) {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  const notes = win ? [523, 659, 784] : [392, 330, 262];
+  notes.forEach((f, i) =>
+    tone(sfxGain, t + i * 0.15, "triangle", f, f, 0.3, 0.35),
+  );
+}
+
 /* ---------- music: a small synthwave loop ---------- */
 
 const BPM = 100;

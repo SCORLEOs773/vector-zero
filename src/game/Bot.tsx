@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import type { Group, Mesh } from "three";
 import { useGame, TARGET_HP } from "./store";
@@ -11,19 +11,19 @@ import {
   releaseEngage,
   isEngaged,
 } from "./shared";
-import { BLOCKS } from "./World";
+import { BLOCKS, SITES } from "./World";
 import { playEnemyShot } from "../audio/audio";
 import Humanoid from "./Humanoid";
 
 const WALK = 2.5;
 const CHASE = 3.8;
 const STRAFE = 2.2;
-const SIGHT = 32; // how far a bot can see
-const CLOSE = 5; // inside this range they notice you from any direction
-const CONE = 0.45; // dot product of the view cone (0.45 is about 63 degrees each side)
+const SIGHT = 32;
+const CLOSE = 5;
+const CONE = 0.45;
 const KEEP_DIST = 10;
-const NOTICE_BASE = 0.5; // seconds to spot you; farther away takes a bit longer
-const LOSE_TIME = 3.5; // seconds without seeing you before giving up the fight
+const NOTICE_BASE = 0.5;
+const LOSE_TIME = 3.5;
 const FIRE_EVERY = 0.85;
 const FIRST_SHOT_DELAY = 0.3;
 const DAMAGE = 10;
@@ -34,19 +34,32 @@ const SEPARATION = 1.4;
 
 type Props = { id: string; home: [number, number, number] };
 
-// Pick a patrol point that isn't inside cover
+function isBlocked(x: number, z: number) {
+  return BLOCKS.some(
+    (b) =>
+      Math.abs(x - b.pos[0]) < b.size[0] / 2 + 1.5 &&
+      Math.abs(z - b.pos[2]) < b.size[2] / 2 + 1.5,
+  );
+}
+
+// Deathmatch: patrol anywhere
 function randomWaypoint(): [number, number] {
   for (let i = 0; i < 12; i++) {
     const x = (Math.random() - 0.5) * 88;
     const z = (Math.random() - 0.5) * 88;
-    const blocked = BLOCKS.some(
-      (b) =>
-        Math.abs(x - b.pos[0]) < b.size[0] / 2 + 1.5 &&
-        Math.abs(z - b.pos[2]) < b.size[2] / 2 + 1.5,
-    );
-    if (!blocked) return [x, z];
+    if (!isBlocked(x, z)) return [x, z];
   }
   return [0, 10];
+}
+
+// Spike Rush: defenders stay around their post
+function waypointNear(home: [number, number, number]): [number, number] {
+  for (let i = 0; i < 12; i++) {
+    const x = Math.max(-46, Math.min(46, home[0] + (Math.random() - 0.5) * 16));
+    const z = Math.max(-46, Math.min(46, home[2] + (Math.random() - 0.5) * 16));
+    if (!isBlocked(x, z)) return [x, z];
+  }
+  return [home[0], home[2]];
 }
 
 export default function Bot({ id, home }: Props) {
@@ -60,22 +73,34 @@ export default function Bot({ id, home }: Props) {
   const lastMatch = useRef(-1);
   const wasDead = useRef(false);
   const lastHp = useRef(TARGET_HP);
-  const alert = useRef(0); // set when shot
-  const notice = useRef(0); // builds up while the bot can see you
-  const lostT = useRef(0); // time since it last saw you
-  const seen = useRef(0); // time spent fighting
+  const alert = useRef(0);
+  const notice = useRef(0);
+  const lostT = useRef(0);
+  const seen = useRef(0);
   const cooldown = useRef(1);
   const flashT = useRef(0);
   const strafeDir = useRef(1);
   const strafeT = useRef(0);
-  const wp = useRef<[number, number]>(randomWaypoint());
+  const wp = useRef<[number, number]>([home[0], home[2]]);
   const wpT = useRef(0);
   const lastKnown = useRef({ x: 0, z: 0 });
   const hasLast = useRef(false);
 
+  // If this bot is removed (mode switch), clean up its shared state
+  useEffect(
+    () => () => {
+      botPositions.delete(id);
+      releaseEngage(id);
+    },
+    [id],
+  );
+
   useFrame((_, rawDt) => {
     const g = group.current;
     if (!g) return;
+    // Nothing moves while paused or on the menu
+    if (!document.pointerLockElement) return;
+
     const dt = Math.min(rawDt, 0.05);
     const st = useGame.getState();
     const curHp = st.targetHp[id] ?? TARGET_HP;
@@ -93,9 +118,10 @@ export default function Bot({ id, home }: Props) {
       hasLast.current = false;
       wasDead.current = false;
       walk.current = 0;
+      wp.current = [home[0], home[2]];
     };
 
-    // New match: everyone back home
+    // New match or new round: everyone back home
     if (st.matchId !== lastMatch.current) {
       lastMatch.current = st.matchId;
       reset();
@@ -112,7 +138,13 @@ export default function Bot({ id, home }: Props) {
     botPositions.set(id, p);
     walk.current = 0;
 
-    // Got shot: remember where it came from, and try to join the fight
+    // Prep phase and round-over: bots hold still
+    if (
+      st.mode === "spike" &&
+      (st.phase === "freeze" || st.phase === "roundEnd")
+    )
+      return;
+
     if (curHp < lastHp.current) {
       alert.current = 4;
       lastKnown.current = { x: playerPos.x, z: playerPos.z };
@@ -130,7 +162,6 @@ export default function Bot({ id, home }: Props) {
       walk.current = speed / CHASE;
       p.x += mx * speed * dt;
       p.z += mz * speed * dt;
-      // Don't stack on top of other bots
       for (const [oid, o] of botPositions) {
         if (oid === id) continue;
         const ox = p.x - o.x;
@@ -147,7 +178,6 @@ export default function Bot({ id, home }: Props) {
       p.z = Math.max(-LIMIT, Math.min(LIMIT, p.z));
     };
 
-    // Can this bot see the player? (distance, view cone, then line of sight)
     let canSee = false;
     if (!st.dead && dist < SIGHT) {
       const fx = Math.sin(g.rotation.y);
@@ -176,13 +206,17 @@ export default function Bot({ id, home }: Props) {
       lostT.current += dt;
     }
 
-    // Spotted long enough: ask for one of the limited attack slots
     if (canSee && notice.current >= NOTICE_BASE + dist * 0.02) tryEngage(id);
     if (lostT.current > LOSE_TIME || st.dead) releaseEngage(id);
 
     const engaged = isEngaged(id);
-    // A bot fights if it has an attack slot, or if it was just shot
     const fighting = canSee && (engaged || alert.current > 0);
+
+    // Where the planted spike is (if any)
+    const spikeSite =
+      st.phase === "planted"
+        ? SITES.find((s) => s.name === st.plantedSite)
+        : undefined;
 
     if (fighting) {
       seen.current += dt;
@@ -210,7 +244,6 @@ export default function Bot({ id, home }: Props) {
         if (Math.random() < chance) st.damagePlayer(DAMAGE);
       }
     } else if ((engaged || alert.current > 0) && hasLast.current) {
-      // Lost sight: go check the last place the player was seen
       seen.current = 0;
       const lx = lastKnown.current.x - p.x;
       const lz = lastKnown.current.z - p.z;
@@ -219,21 +252,31 @@ export default function Bot({ id, home }: Props) {
         g.rotation.y = Math.atan2(lx, lz);
         move(lx / d, lz / d, CHASE);
       } else {
-        g.rotation.y += dt * 1.5; // look around
+        g.rotation.y += dt * 1.5;
       }
     } else if (canSee) {
-      // Noticed you but has no attack slot free: stands and watches
       seen.current = 0;
       g.rotation.y = Math.atan2(dx, dz);
+    } else if (spikeSite) {
+      // Spike is down: run to it and stand on it to defuse
+      seen.current = 0;
+      const sx = spikeSite.pos[0] - p.x;
+      const sz = spikeSite.pos[2] - p.z;
+      const d = Math.hypot(sx, sz);
+      if (d > 1.2) {
+        g.rotation.y = Math.atan2(sx, sz);
+        move(sx / d, sz / d, CHASE);
+      }
     } else {
-      // Patrol
+      // Patrol (Spike Rush: stay near the post)
       seen.current = 0;
       wpT.current -= dt;
       const wx = wp.current[0] - p.x;
       const wz = wp.current[1] - p.z;
       const wd = Math.hypot(wx, wz);
       if (wd < 1 || wpT.current <= 0) {
-        wp.current = randomWaypoint();
+        wp.current =
+          st.mode === "spike" ? waypointNear(home) : randomWaypoint();
         wpT.current = 8;
       } else {
         g.rotation.y = Math.atan2(wx, wz);
@@ -246,7 +289,6 @@ export default function Bot({ id, home }: Props) {
   });
 
   return (
-    // Forward direction of the bot is local +Z
     <group
       ref={group}
       position={[home[0], 0, home[2]]}

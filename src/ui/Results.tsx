@@ -1,4 +1,4 @@
-import { useGame, KILL_TARGET } from "../game/store";
+import { useGame, KILL_TARGET, ROUNDS_TO_WIN } from "../game/store";
 import { initAudio } from "../audio/audio";
 
 function Stat({ label, value }: { label: string; value: string | number }) {
@@ -23,16 +23,21 @@ function Stat({ label, value }: { label: string; value: string | number }) {
 
 export default function Results() {
   const matchOver = useGame((s) => s.matchOver);
+  const mode = useGame((s) => s.mode);
   const kills = useGame((s) => s.kills);
   const deaths = useGame((s) => s.deaths);
   const score = useGame((s) => s.score);
   const shots = useGame((s) => s.shots);
   const hits = useGame((s) => s.hits);
   const headshots = useGame((s) => s.headshots);
+  const atkWins = useGame((s) => s.atkWins);
+  const defWins = useGame((s) => s.defWins);
 
   if (!matchOver) return null;
 
-  const won = kills >= KILL_TARGET;
+  const spike = mode === "spike";
+  const won = spike ? atkWins >= ROUNDS_TO_WIN : kills >= KILL_TARGET;
+  const title = won ? "VICTORY" : spike ? "DEFEAT" : "TIME UP";
   const accuracy = shots > 0 ? Math.round((hits / shots) * 100) : 0;
   const kd = deaths === 0 ? kills.toFixed(2) : (kills / deaths).toFixed(2);
 
@@ -71,12 +76,14 @@ export default function Results() {
             textShadow: `0 0 28px ${color}, 0 0 64px ${color}`,
           }}
         >
-          {won ? "VICTORY" : "TIME UP"}
+          {title}
         </div>
         <div
           style={{ marginTop: 8, fontSize: 13, letterSpacing: 6, opacity: 0.6 }}
         >
-          SIMULATION CYCLE COMPLETE
+          {spike
+            ? `SPIKE RUSH · ${atkWins} – ${defWins}`
+            : "SIMULATION CYCLE COMPLETE"}
         </div>
       </div>
 

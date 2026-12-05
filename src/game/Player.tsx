@@ -9,7 +9,7 @@ import { playerPos, input } from "./shared";
 import { playStep, playJump, playDash } from "../audio/audio";
 
 const SPEED = 7;
-const ADS_SPEED = 0.7; // movement multiplier while aiming
+const ADS_SPEED = 0.7;
 const JUMP_SPEED = 8;
 const EYE_HEIGHT = 0.7;
 const GROUND_CHECK_DIST = 1.05;
@@ -45,6 +45,11 @@ export default function Player() {
     const k = keys.current;
     const game = useGame.getState();
 
+    // Spike Rush prep phase and round-over: you can look around but not move
+    const frozen =
+      game.mode === "spike" &&
+      (game.phase === "freeze" || game.phase === "roundEnd");
+
     // Respawn: teleport to a random spawn point
     if (game.respawnCount !== lastRespawn.current) {
       lastRespawn.current = game.respawnCount;
@@ -60,7 +65,7 @@ export default function Player() {
     right.crossVectors(forward, camera.up).normalize();
 
     direction.set(0, 0, 0);
-    if (!game.dead) {
+    if (!game.dead && !frozen) {
       if (k.KeyW) direction.add(forward);
       if (k.KeyS) direction.sub(forward);
       if (k.KeyD) direction.add(right);
@@ -68,12 +73,13 @@ export default function Player() {
     }
     direction.normalize().multiplyScalar(SPEED * (input.ads ? ADS_SPEED : 1));
 
-    // Dash (Shift): a short burst in the move direction, or forward if standing still
+    // Dash (Shift)
     const shift = !!k.ShiftLeft;
     if (
       shift &&
       !prevShift.current &&
       !game.dead &&
+      !frozen &&
       !game.matchOver &&
       document.pointerLockElement &&
       performance.now() >= game.dashReadyAt
@@ -105,7 +111,7 @@ export default function Player() {
       ) !== null;
 
     let vy = b.linvel().y;
-    if (!game.dead && k.Space && grounded && vy <= 0.1) {
+    if (!game.dead && !frozen && k.Space && grounded && vy <= 0.1) {
       vy = JUMP_SPEED;
       playJump();
     }

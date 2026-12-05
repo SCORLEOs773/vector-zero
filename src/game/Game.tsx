@@ -11,6 +11,7 @@ import Sky from "./Sky";
 import Skyline from "./Skyline";
 import { useSettings } from "./settings";
 import MatchTimer from "./MatchTimer";
+import SpikeSystem from "./SpikeSystem";
 
 export default function Game() {
   const sensitivity = useSettings((s) => s.sensitivity);
@@ -75,6 +76,7 @@ export default function Game() {
         color="#ff2fd6"
       />
       <MatchTimer />
+      <SpikeSystem />
       <Suspense fallback={null}>
         <Physics gravity={[0, -22, 0]}>
           <World />

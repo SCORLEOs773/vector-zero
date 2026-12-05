@@ -5,6 +5,7 @@ import {
   PLAYER_HP,
   KILL_TARGET,
   DASH_CD_MS,
+  ROUNDS_TO_WIN,
 } from "../game/store";
 
 function useNow(ms = 100) {
@@ -65,7 +66,26 @@ function DashBar() {
   );
 }
 
+function Bar({ pct, color }: { pct: number; color: string }) {
+  return (
+    <div
+      style={{ width: 220, height: 8, background: "rgba(255,255,255,0.15)" }}
+    >
+      <div
+        style={{
+          width: `${pct * 100}%`,
+          height: "100%",
+          background: color,
+          boxShadow: `0 0 10px ${color}`,
+        }}
+      />
+    </div>
+  );
+}
+
 export default function Hud() {
+  const mode = useGame((s) => s.mode);
+  const phase = useGame((s) => s.phase);
   const ammo = useGame((s) => s.ammo);
   const reloading = useGame((s) => s.reloading);
   const score = useGame((s) => s.score);
@@ -77,11 +97,40 @@ export default function Hud() {
   const dead = useGame((s) => s.dead);
   const lastHitAt = useGame((s) => s.lastHitAt);
   const timeLeft = useGame((s) => s.timeLeft);
+  const roundNumber = useGame((s) => s.roundNumber);
+  const atkWins = useGame((s) => s.atkWins);
+  const defWins = useGame((s) => s.defWins);
+  const roundWinner = useGame((s) => s.roundWinner);
+  const roundReason = useGame((s) => s.roundReason);
+  const plantedSite = useGame((s) => s.plantedSite);
+  const plantProgress = useGame((s) => s.plantProgress);
+  const defuseProgress = useGame((s) => s.defuseProgress);
+  const siteHint = useGame((s) => s.siteHint);
+
+  const spike = mode === "spike";
+  const planted = spike && phase === "planted";
 
   const hpColor = hp > 60 ? "#00f0ff" : hp > 30 ? "#ffd23f" : "#ff4d6d";
   const mm = Math.floor(timeLeft / 60);
   const ss = String(timeLeft % 60).padStart(2, "0");
-  const timeColor = timeLeft <= 30 ? "#ff4d6d" : "#e8f6ff";
+  const timeColor = planted || timeLeft <= 10 ? "#ff4d6d" : "#e8f6ff";
+
+  const phaseLabel =
+    phase === "freeze"
+      ? "PREP"
+      : phase === "live"
+        ? "ATTACK"
+        : phase === "planted"
+          ? `SPIKE PLANTED · SITE ${plantedSite}`
+          : "ROUND OVER";
+
+  const center = {
+    position: "fixed" as const,
+    left: "50%",
+    transform: "translateX(-50%)",
+    textAlign: "center" as const,
+    pointerEvents: "none" as const,
+  };
 
   return (
     <>
@@ -90,17 +139,8 @@ export default function Hud() {
         <div key={hitAt} className={`hit-marker${hitWasKill ? " kill" : ""}`} />
       )}
 
-      {/* Match timer */}
-      <div
-        style={{
-          position: "fixed",
-          top: 14,
-          left: "50%",
-          transform: "translateX(-50%)",
-          textAlign: "center",
-          pointerEvents: "none",
-        }}
-      >
+      {/* Timer and match info */}
+      <div style={{ ...center, top: 14 }}>
         <div
           style={{
             fontSize: 36,
@@ -111,10 +151,134 @@ export default function Hud() {
         >
           {mm}:{ss}
         </div>
-        <div style={{ fontSize: 11, letterSpacing: 4, opacity: 0.6 }}>
-          FIRST TO {KILL_TARGET} · {kills}/{KILL_TARGET}
-        </div>
+        {spike ? (
+          <>
+            <div
+              style={{
+                fontSize: 11,
+                letterSpacing: 4,
+                color: planted ? "#ff4d6d" : undefined,
+                opacity: planted ? 1 : 0.7,
+              }}
+            >
+              {phaseLabel}
+            </div>
+            <div
+              style={{
+                fontSize: 11,
+                letterSpacing: 3,
+                opacity: 0.6,
+                marginTop: 2,
+              }}
+            >
+              ROUND {roundNumber} · YOU {atkWins} – {defWins} BOTS · FIRST TO{" "}
+              {ROUNDS_TO_WIN}
+            </div>
+          </>
+        ) : (
+          <div style={{ fontSize: 11, letterSpacing: 4, opacity: 0.6 }}>
+            FIRST TO {KILL_TARGET} · {kills}/{KILL_TARGET}
+          </div>
+        )}
       </div>
+
+      {/* Spike Rush: prompts and bars */}
+      {spike && phase === "freeze" && (
+        <div style={{ ...center, top: "24%" }}>
+          <div style={{ fontSize: 14, letterSpacing: 8, opacity: 0.7 }}>
+            ROUND {roundNumber}
+          </div>
+          <div
+            style={{
+              fontSize: 26,
+              fontWeight: 700,
+              letterSpacing: 4,
+              color: "#ff2fd6",
+              textShadow: "0 0 16px #ff2fd6",
+            }}
+          >
+            PLANT THE SPIKE
+          </div>
+          <div
+            style={{
+              fontSize: 13,
+              letterSpacing: 3,
+              opacity: 0.7,
+              marginTop: 6,
+            }}
+          >
+            SITE A: FAR LEFT · SITE B: FAR RIGHT
+          </div>
+        </div>
+      )}
+
+      {spike && phase === "live" && siteHint && !dead && (
+        <div style={{ ...center, top: "62%" }}>
+          <div
+            style={{
+              fontSize: 16,
+              fontWeight: 700,
+              letterSpacing: 4,
+              color: "#00f0ff",
+              textShadow: "0 0 10px #00f0ff",
+              marginBottom: 8,
+            }}
+          >
+            HOLD [E] TO PLANT · SITE {siteHint}
+          </div>
+          {plantProgress > 0 && (
+            <div style={{ display: "flex", justifyContent: "center" }}>
+              <Bar pct={plantProgress} color="#00f0ff" />
+            </div>
+          )}
+        </div>
+      )}
+
+      {planted && (
+        <div style={{ ...center, top: 112 }}>
+          <div
+            style={{
+              fontSize: 12,
+              letterSpacing: 4,
+              opacity: 0.8,
+              marginBottom: 6,
+            }}
+          >
+            {defuseProgress > 0 ? "BOTS ARE DEFUSING!" : "PROTECT THE SPIKE"}
+          </div>
+          {defuseProgress > 0 && (
+            <div style={{ display: "flex", justifyContent: "center" }}>
+              <Bar pct={defuseProgress} color="#ff4d6d" />
+            </div>
+          )}
+        </div>
+      )}
+
+      {spike && phase === "roundEnd" && roundWinner && (
+        <div style={{ ...center, top: "30%" }}>
+          <div
+            style={{
+              fontSize: "clamp(30px, 6vw, 64px)",
+              fontWeight: 800,
+              letterSpacing: "0.18em",
+              color: roundWinner === "attackers" ? "#00f0ff" : "#ff4d6d",
+              textShadow: `0 0 24px ${roundWinner === "attackers" ? "#00f0ff" : "#ff4d6d"}`,
+            }}
+          >
+            {roundWinner === "attackers" ? "ROUND WON" : "ROUND LOST"}
+          </div>
+          <div
+            style={{
+              fontSize: 14,
+              letterSpacing: 5,
+              opacity: 0.8,
+              marginTop: 6,
+            }}
+          >
+            {roundReason}
+          </div>
+        </div>
+      )}
 
       {/* Score and K/D */}
       <div
@@ -207,7 +371,7 @@ export default function Hud() {
       </div>
 
       {/* Death screen */}
-      {dead && (
+      {dead && phase !== "roundEnd" && (
         <div
           style={{
             position: "fixed",
@@ -239,7 +403,7 @@ export default function Hud() {
               opacity: 0.7,
             }}
           >
-            REINITIALIZING...
+            {spike ? "WAITING FOR THE ROUND TO END" : "REINITIALIZING..."}
           </div>
         </div>
       )}

@@ -63,7 +63,7 @@ export const BLOCKS: Block[] = [
   { pos: [34, 1.5, 30], size: [5, 3, 5], color: COVER, edge: MAG },
 ];
 
-const SITES: { name: string; pos: Vec3; color: string }[] = [
+export const SITES: { name: string; pos: Vec3; color: string }[] = [
   { name: "A", pos: [-34, 0.03, -34], color: CYAN },
   { name: "B", pos: [34, 0.03, -34], color: MAG },
 ];

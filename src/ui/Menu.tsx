@@ -1,6 +1,7 @@
 import { useSettings } from "../game/settings";
-import { initAudio, startMusic } from "../audio/audio";
 import { useGame } from "../game/store";
+import type { Mode } from "../game/store";
+import { initAudio, startMusic } from "../audio/audio";
 
 type SliderProps = {
   label: string;
@@ -40,11 +41,21 @@ function Slider({ label, value, min, max, step, onChange }: SliderProps) {
   );
 }
 
+const MODES: { id: Mode; name: string; desc: string }[] = [
+  { id: "deathmatch", name: "DEATHMATCH", desc: "FIRST TO 20 KILLS · 3:00" },
+  {
+    id: "spike",
+    name: "SPIKE RUSH",
+    desc: "PLANT THE SPIKE · FIRST TO 5 ROUNDS",
+  },
+];
+
 export default function Menu() {
   const { locked, started, sensitivity, master, sfx, music, set } =
     useSettings();
-
   const matchOver = useGame((s) => s.matchOver);
+  const mode = useGame((s) => s.mode);
+
   if (locked || matchOver) return null;
 
   const play = () => {
@@ -54,6 +65,11 @@ export default function Menu() {
     const canvas = document.querySelector("canvas");
     if (canvas)
       void Promise.resolve(canvas.requestPointerLock()).catch(() => {});
+  };
+
+  // Picking a different mode starts a fresh match in that mode
+  const pick = (m: Mode) => {
+    if (m !== useGame.getState().mode) useGame.getState().startMatch(m);
   };
 
   return (
@@ -66,7 +82,7 @@ export default function Menu() {
         flexDirection: "column",
         alignItems: "center",
         justifyContent: "center",
-        gap: 28,
+        gap: 24,
         background:
           "radial-gradient(circle at center, rgba(10,14,26,0.82), rgba(5,7,14,0.96))",
       }}
@@ -94,6 +110,49 @@ export default function Menu() {
         </div>
       </div>
 
+      <div
+        style={{
+          display: "flex",
+          gap: 12,
+          flexWrap: "wrap",
+          justifyContent: "center",
+        }}
+      >
+        {MODES.map((m) => {
+          const on = m.id === mode;
+          return (
+            <button
+              key={m.id}
+              onClick={() => pick(m.id)}
+              style={{
+                padding: "12px 22px",
+                minWidth: 230,
+                textAlign: "center",
+                cursor: "pointer",
+                color: on ? "#ff2fd6" : "#e8f6ff",
+                background: on ? "rgba(255,47,214,0.1)" : "transparent",
+                border: `2px solid ${on ? "#ff2fd6" : "rgba(232,246,255,0.25)"}`,
+                boxShadow: on ? "0 0 16px rgba(255,47,214,0.45)" : "none",
+              }}
+            >
+              <div style={{ fontSize: 16, fontWeight: 700, letterSpacing: 4 }}>
+                {m.name}
+              </div>
+              <div
+                style={{
+                  fontSize: 11,
+                  letterSpacing: 2,
+                  opacity: 0.65,
+                  marginTop: 4,
+                }}
+              >
+                {m.desc}
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
       <button
         onClick={play}
         style={{
@@ -111,6 +170,19 @@ export default function Menu() {
       >
         {started ? "RESUME" : "PLAY"}
       </button>
+
+      {started && (
+        <div
+          style={{
+            fontSize: 11,
+            letterSpacing: 2,
+            opacity: 0.45,
+            marginTop: -12,
+          }}
+        >
+          SWITCHING MODE RESTARTS THE MATCH
+        </div>
+      )}
 
       <div style={{ display: "grid", gap: 12, width: "min(420px, 90vw)" }}>
         <Slider
@@ -157,7 +229,7 @@ export default function Menu() {
         }}
       >
         WASD MOVE · SPACE JUMP · SHIFT DASH · MOUSE1 SHOOT · MOUSE2 AIM · R
-        RELOAD · ESC PAUSE
+        RELOAD · E PLANT · ESC PAUSE
       </div>
     </div>
   );
