@@ -170,6 +170,21 @@ export function playDeath() {
   tone(sfxGain, t, "sawtooth", 160, 30, 0.9, 0.2);
 }
 
+export function playDash() {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  noise(sfxGain, t, 0.22, "bandpass", 1200, 0.5, 0.6);
+  tone(sfxGain, t, "sawtooth", 150, 600, 0.18, 0.18);
+}
+
+export function playMatchEnd() {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  tone(sfxGain, t, "triangle", 523, 523, 0.25, 0.35);
+  tone(sfxGain, t + 0.18, "triangle", 659, 659, 0.25, 0.35);
+  tone(sfxGain, t + 0.36, "triangle", 784, 784, 0.5, 0.35);
+}
+
 /* ---------- music: a small synthwave loop ---------- */
 
 const BPM = 100;

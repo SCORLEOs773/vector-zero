@@ -4,15 +4,18 @@ import { CapsuleCollider, RigidBody, useRapier } from "@react-three/rapier";
 import type { RapierRigidBody } from "@react-three/rapier";
 import { Vector3 } from "three";
 import { useKeys } from "./useKeys";
-import { useGame } from "./store";
-import { playerPos } from "./shared";
-import { playStep, playJump } from "../audio/audio";
+import { useGame, DASH_CD_MS } from "./store";
+import { playerPos, input } from "./shared";
+import { playStep, playJump, playDash } from "../audio/audio";
 
 const SPEED = 7;
+const ADS_SPEED = 0.7; // movement multiplier while aiming
 const JUMP_SPEED = 8;
 const EYE_HEIGHT = 0.7;
 const GROUND_CHECK_DIST = 1.05;
 const STEP_INTERVAL = 0.36;
+const DASH_SPEED = 26;
+const DASH_TIME = 0.16;
 
 const SPAWNS: [number, number, number][] = [
   [0, 3, 42],
@@ -24,6 +27,7 @@ const SPAWNS: [number, number, number][] = [
 const forward = new Vector3();
 const right = new Vector3();
 const direction = new Vector3();
+const dashDir = new Vector3();
 
 export default function Player() {
   const body = useRef<RapierRigidBody>(null);
@@ -32,6 +36,8 @@ export default function Player() {
   const { world, rapier } = useRapier();
   const stepTimer = useRef(0);
   const lastRespawn = useRef(0);
+  const dashT = useRef(0);
+  const prevShift = useRef(false);
 
   useFrame((_, dt) => {
     const b = body.current;
@@ -45,6 +51,7 @@ export default function Player() {
       const s = SPAWNS[Math.floor(Math.random() * SPAWNS.length)];
       b.setTranslation({ x: s[0], y: s[1], z: s[2] }, true);
       b.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      dashT.current = 0;
     }
 
     camera.getWorldDirection(forward);
@@ -59,7 +66,25 @@ export default function Player() {
       if (k.KeyD) direction.add(right);
       if (k.KeyA) direction.sub(right);
     }
-    direction.normalize().multiplyScalar(SPEED);
+    direction.normalize().multiplyScalar(SPEED * (input.ads ? ADS_SPEED : 1));
+
+    // Dash (Shift): a short burst in the move direction, or forward if standing still
+    const shift = !!k.ShiftLeft;
+    if (
+      shift &&
+      !prevShift.current &&
+      !game.dead &&
+      !game.matchOver &&
+      document.pointerLockElement &&
+      performance.now() >= game.dashReadyAt
+    ) {
+      dashT.current = DASH_TIME;
+      if (direction.lengthSq() > 0) dashDir.copy(direction).normalize();
+      else dashDir.copy(forward);
+      useGame.setState({ dashReadyAt: performance.now() + DASH_CD_MS });
+      playDash();
+    }
+    prevShift.current = shift;
 
     const t = b.translation();
     playerPos.set(t.x, t.y, t.z);
@@ -86,7 +111,12 @@ export default function Player() {
     }
 
     const moving = direction.lengthSq() > 0;
-    if (grounded && moving && document.pointerLockElement) {
+    if (
+      grounded &&
+      moving &&
+      dashT.current <= 0 &&
+      document.pointerLockElement
+    ) {
       stepTimer.current -= dt;
       if (stepTimer.current <= 0) {
         playStep();
@@ -96,7 +126,15 @@ export default function Player() {
       stepTimer.current = 0;
     }
 
-    b.setLinvel({ x: direction.x, y: vy, z: direction.z }, true);
+    if (dashT.current > 0) {
+      dashT.current -= dt;
+      b.setLinvel(
+        { x: dashDir.x * DASH_SPEED, y: vy, z: dashDir.z * DASH_SPEED },
+        true,
+      );
+    } else {
+      b.setLinvel({ x: direction.x, y: vy, z: direction.z }, true);
+    }
 
     camera.position.set(t.x, t.y + EYE_HEIGHT, t.z);
   });

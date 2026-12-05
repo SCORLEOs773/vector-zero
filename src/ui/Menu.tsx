@@ -1,5 +1,6 @@
 import { useSettings } from "../game/settings";
 import { initAudio, startMusic } from "../audio/audio";
+import { useGame } from "../game/store";
 
 type SliderProps = {
   label: string;
@@ -43,7 +44,8 @@ export default function Menu() {
   const { locked, started, sensitivity, master, sfx, music, set } =
     useSettings();
 
-  if (locked) return null;
+  const matchOver = useGame((s) => s.matchOver);
+  if (locked || matchOver) return null;
 
   const play = () => {
     initAudio();
@@ -154,7 +156,8 @@ export default function Menu() {
           lineHeight: 1.8,
         }}
       >
-        WASD MOVE · SPACE JUMP · MOUSE1 SHOOT · R RELOAD · ESC PAUSE
+        WASD MOVE · SPACE JUMP · SHIFT DASH · MOUSE1 SHOOT · MOUSE2 AIM · R
+        RELOAD · ESC PAUSE
       </div>
     </div>
   );

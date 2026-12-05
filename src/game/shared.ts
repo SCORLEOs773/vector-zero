@@ -62,3 +62,26 @@ export function pushOutOfBlocks(p: { x: number; z: number }, radius: number) {
     }
   }
 }
+
+// Aim state, written by Weapon.tsx and read by Player.tsx
+export const input = { ads: false };
+
+// Bots register their positions here so they can keep apart from each other
+export const botPositions = new Map<string, { x: number; z: number }>();
+
+// Only this many bots may actively attack at the same time
+const MAX_ENGAGED = 2;
+const engaged = new Set<string>();
+
+export function tryEngage(id: string) {
+  if (engaged.has(id)) return true;
+  if (engaged.size >= MAX_ENGAGED) return false;
+  engaged.add(id);
+  return true;
+}
+export function releaseEngage(id: string) {
+  engaged.delete(id);
+}
+export function isEngaged(id: string) {
+  return engaged.has(id);
+}

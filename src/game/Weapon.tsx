@@ -1,8 +1,15 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { Raycaster, Vector2 } from "three";
-import type { Group, Mesh, Object3D, PointLight } from "three";
+import type {
+  Group,
+  Mesh,
+  Object3D,
+  PerspectiveCamera,
+  PointLight,
+} from "three";
 import { useGame } from "./store";
+import { input } from "./shared";
 import { playShot, playHit } from "../audio/audio";
 
 const FIRE_INTERVAL = 0.11; // seconds between shots (full auto)
@@ -11,7 +18,10 @@ const HEAD_DAMAGE = 100;
 const IMPACT_COUNT = 12;
 const IMPACT_LIFE = 0.25;
 
-const CENTER = new Vector2(0, 0);
+const FOV_HIP = 75;
+const FOV_ADS = 56; // a small zoom, not a sniper scope
+const SPREAD_HIP = 0.03; // random bullet spread when firing from the hip
+const SPREAD_ADS = 0.004;
 
 // Walk up the parents of an object looking for a userData key
 function findTag(obj: Object3D | null, key: string) {
@@ -30,6 +40,7 @@ export default function Weapon() {
     r.far = 120;
     return r;
   }, []);
+  const aimPoint = useMemo(() => new Vector2(), []);
 
   const root = useRef<Group>(null);
   const gun = useRef<Group>(null);
@@ -43,24 +54,39 @@ export default function Weapon() {
   const cooldown = useRef(0);
   const recoil = useRef(0);
   const flashTime = useRef(0);
+  const aim = useRef(0); // 0 = hip, 1 = fully aimed
 
   useEffect(() => {
     const down = (e: MouseEvent) => {
-      if (e.button === 0 && document.pointerLockElement) firing.current = true;
+      if (!document.pointerLockElement) return;
+      if (e.button === 0) firing.current = true;
+      if (e.button === 2) input.ads = true;
     };
     const up = (e: MouseEvent) => {
       if (e.button === 0) firing.current = false;
+      if (e.button === 2) input.ads = false;
     };
     const key = (e: KeyboardEvent) => {
       if (e.code === "KeyR") useGame.getState().reload();
     };
+    const noMenu = (e: Event) => e.preventDefault(); // no browser right-click menu
+    const lockChange = () => {
+      if (!document.pointerLockElement) {
+        firing.current = false;
+        input.ads = false;
+      }
+    };
     window.addEventListener("mousedown", down);
     window.addEventListener("mouseup", up);
     window.addEventListener("keydown", key);
+    window.addEventListener("contextmenu", noMenu);
+    document.addEventListener("pointerlockchange", lockChange);
     return () => {
       window.removeEventListener("mousedown", down);
       window.removeEventListener("mouseup", up);
       window.removeEventListener("keydown", key);
+      window.removeEventListener("contextmenu", noMenu);
+      document.removeEventListener("pointerlockchange", lockChange);
     };
   }, []);
 
@@ -71,8 +97,15 @@ export default function Weapon() {
     recoil.current = 1;
     flashTime.current = 0.05;
 
+    // Hip fire is a little inaccurate, aimed fire is nearly perfect
+    const spread = SPREAD_HIP + (SPREAD_ADS - SPREAD_HIP) * aim.current;
+    aimPoint.set(
+      (Math.random() - 0.5) * 2 * spread,
+      (Math.random() - 0.5) * 2 * spread,
+    );
+
     camera.updateMatrixWorld();
-    raycaster.setFromCamera(CENTER, camera);
+    raycaster.setFromCamera(aimPoint, camera);
     const hits = raycaster.intersectObjects(scene.children, true);
     const hit = hits.find(
       (h) => (h.object as Mesh).isMesh && findTag(h.object, "noHit") !== true,
@@ -96,7 +129,7 @@ export default function Weapon() {
       const isHead = findTag(hit.object, "part") === "head";
       useGame
         .getState()
-        .damageTarget(targetId, isHead ? HEAD_DAMAGE : BODY_DAMAGE);
+        .damageTarget(targetId, isHead ? HEAD_DAMAGE : BODY_DAMAGE, isHead);
       playHit(useGame.getState().hitWasKill, isHead);
     }
   };
@@ -106,11 +139,18 @@ export default function Weapon() {
     const g = gun.current;
     if (!r || !g) return;
 
-    // Stick the weapon to the camera
+    // Smooth zoom
+    aim.current += ((input.ads ? 1 : 0) - aim.current) * Math.min(1, dt * 14);
+    const cam = camera as PerspectiveCamera;
+    const fov = FOV_HIP + (FOV_ADS - FOV_HIP) * aim.current;
+    if (Math.abs(cam.fov - fov) > 0.01) {
+      cam.fov = fov;
+      cam.updateProjectionMatrix();
+    }
+
     r.position.copy(camera.position);
     r.quaternion.copy(camera.quaternion);
 
-    // Auto fire while holding the mouse
     cooldown.current -= dt;
     if (
       firing.current &&
@@ -121,10 +161,15 @@ export default function Weapon() {
       cooldown.current = FIRE_INTERVAL;
     }
 
-    // Recoil animation
+    // Recoil animation, with the gun sliding toward the center when aiming
+    const a = aim.current;
     recoil.current = Math.max(0, recoil.current - dt * 9);
-    g.position.set(0.28, -0.24, -0.55 + recoil.current * 0.09);
-    g.rotation.x = recoil.current * 0.1;
+    g.position.set(
+      0.28 - 0.2 * a,
+      -0.24 + 0.06 * a,
+      -0.55 + recoil.current * 0.09 * (1 - 0.4 * a),
+    );
+    g.rotation.x = recoil.current * 0.1 * (1 - 0.4 * a);
 
     // Muzzle flash
     flashTime.current = Math.max(0, flashTime.current - dt);
@@ -148,10 +193,8 @@ export default function Weapon() {
 
   return (
     <>
-      {/* The gun, which follows the camera */}
       <group ref={root} userData={{ noHit: true }}>
         <group ref={gun}>
-          {/* body */}
           <mesh>
             <boxGeometry args={[0.07, 0.11, 0.42]} />
             <meshStandardMaterial
@@ -160,7 +203,6 @@ export default function Weapon() {
               roughness={0.35}
             />
           </mesh>
-          {/* barrel */}
           <mesh position={[0, 0.015, -0.3]}>
             <boxGeometry args={[0.035, 0.035, 0.25]} />
             <meshStandardMaterial
@@ -169,17 +211,14 @@ export default function Weapon() {
               roughness={0.3}
             />
           </mesh>
-          {/* handle */}
           <mesh position={[0, -0.1, 0.1]} rotation={[0.25, 0, 0]}>
             <boxGeometry args={[0.055, 0.14, 0.07]} />
             <meshStandardMaterial color="#0d1224" />
           </mesh>
-          {/* neon accent strip */}
           <mesh position={[0.036, 0.01, -0.02]}>
             <boxGeometry args={[0.004, 0.02, 0.3]} />
             <meshBasicMaterial color="#00f0ff" toneMapped={false} />
           </mesh>
-          {/* muzzle flash */}
           <mesh ref={flash} position={[0, 0.015, -0.46]} visible={false}>
             <sphereGeometry args={[0.07, 8, 8]} />
             <meshBasicMaterial color="#aaf8ff" toneMapped={false} />
@@ -194,7 +233,6 @@ export default function Weapon() {
         </group>
       </group>
 
-      {/* Bullet impact sparks */}
       {Array.from({ length: IMPACT_COUNT }).map((_, i) => (
         <mesh
           key={i}

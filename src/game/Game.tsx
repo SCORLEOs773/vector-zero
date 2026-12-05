@@ -10,6 +10,7 @@ import Bots from "./Bots";
 import Sky from "./Sky";
 import Skyline from "./Skyline";
 import { useSettings } from "./settings";
+import MatchTimer from "./MatchTimer";
 
 export default function Game() {
   const sensitivity = useSettings((s) => s.sensitivity);
@@ -17,7 +18,7 @@ export default function Game() {
 
   return (
     <Canvas
-      shadows
+      shadows="percentage"
       // Only run the game loop while the mouse is locked, so the menu really pauses everything
       frameloop={locked ? "always" : "demand"}
       camera={{ fov: 75, near: 0.1, far: 500, position: [0, 3.7, 42] }}
@@ -73,7 +74,7 @@ export default function Game() {
         speed={0.25}
         color="#ff2fd6"
       />
-
+      <MatchTimer />
       <Suspense fallback={null}>
         <Physics gravity={[0, -22, 0]}>
           <World />

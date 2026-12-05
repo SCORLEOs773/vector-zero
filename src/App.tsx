@@ -3,6 +3,7 @@ import Game from "./game/Game";
 import Crosshair from "./ui/Crosshair";
 import Hud from "./ui/Hud";
 import Menu from "./ui/Menu";
+import Results from "./ui/Results";
 import { useSettings } from "./game/settings";
 import { setVolumes } from "./audio/audio";
 
@@ -28,6 +29,7 @@ export default function App() {
       <Crosshair />
       <Hud />
       <Menu />
+      <Results />
     </>
   );
 }
