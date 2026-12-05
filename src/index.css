@@ -63,3 +63,24 @@ body,
     transform: scale(0.8);
   }
 }
+
+.damage-flash {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    circle at center,
+    transparent 45%,
+    rgba(255, 30, 70, 0.55) 100%
+  );
+  animation: damage-fade 0.5s ease-out forwards;
+}
+
+@keyframes damage-fade {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}

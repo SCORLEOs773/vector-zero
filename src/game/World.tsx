@@ -7,7 +7,7 @@ type Block = {
   color: string;
 };
 
-const BLOCKS: Block[] = [
+export const BLOCKS: Block[] = [
   // outer walls
   { pos: [0, 3, -30], size: [60, 6, 1], color: "#141b34" },
   { pos: [0, 3, 30], size: [60, 6, 1], color: "#141b34" },

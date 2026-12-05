@@ -149,6 +149,27 @@ export function playJump() {
   tone(sfxGain, t, "sine", 220, 440, 0.12, 0.15);
 }
 
+export function playEnemyShot(dist: number) {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  const g = Math.max(0.1, 1 - dist / 40); // quieter when far away
+  noise(sfxGain, t, 0.1, "bandpass", 1400, 0.35 * g, 0.8);
+  tone(sfxGain, t, "sawtooth", 520, 90, 0.12, 0.2 * g);
+}
+
+export function playHurt() {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  tone(sfxGain, t, "sawtooth", 200, 70, 0.22, 0.4);
+}
+
+export function playDeath() {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  tone(sfxGain, t, "sine", 320, 35, 0.9, 0.6);
+  tone(sfxGain, t, "sawtooth", 160, 30, 0.9, 0.2);
+}
+
 /* ---------- music: a small synthwave loop ---------- */
 
 const BPM = 100;

@@ -6,7 +6,8 @@ import { EffectComposer, Bloom } from "@react-three/postprocessing";
 import World from "./World";
 import Player from "./Player";
 import Weapon from "./Weapon";
-import Targets from "./Targets";
+// import Targets from "./Targets";
+import Bots from "./Bots";
 import { useSettings } from "./settings";
 
 export default function Game() {
@@ -31,7 +32,8 @@ export default function Game() {
       <Suspense fallback={null}>
         <Physics gravity={[0, -22, 0]}>
           <World />
-          <Targets />
+          {/* <Targets /> */}
+          <Bots />
           <Player />
         </Physics>
       </Suspense>
