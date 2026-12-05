@@ -2,8 +2,11 @@ import { Suspense } from "react";
 import { Canvas } from "@react-three/fiber";
 import { PointerLockControls } from "@react-three/drei";
 import { Physics } from "@react-three/rapier";
+import { EffectComposer, Bloom } from "@react-three/postprocessing";
 import World from "./World";
 import Player from "./Player";
+import Weapon from "./Weapon";
+import Targets from "./Targets";
 
 export default function Game() {
   return (
@@ -26,11 +29,22 @@ export default function Game() {
       <Suspense fallback={null}>
         <Physics gravity={[0, -22, 0]}>
           <World />
+          <Targets />
           <Player />
         </Physics>
       </Suspense>
 
+      <Weapon />
       <PointerLockControls />
+
+      <EffectComposer>
+        <Bloom
+          mipmapBlur
+          intensity={1.1}
+          luminanceThreshold={0.25}
+          luminanceSmoothing={0.2}
+        />
+      </EffectComposer>
     </Canvas>
   );
 }

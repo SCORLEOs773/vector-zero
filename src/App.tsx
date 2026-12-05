@@ -1,11 +1,13 @@
 import Game from "./game/Game";
 import Crosshair from "./ui/Crosshair";
+import Hud from "./ui/Hud";
 
 export default function App() {
   return (
     <>
       <Game />
       <Crosshair />
+      <Hud />
       <div
         style={{
           position: "fixed",
@@ -15,9 +17,12 @@ export default function App() {
           opacity: 0.7,
           pointerEvents: "none",
           letterSpacing: 1,
+          lineHeight: 1.6,
         }}
       >
-        CLICK TO LOCK MOUSE · WASD MOVE · SPACE JUMP · ESC RELEASE
+        CLICK TO LOCK MOUSE · WASD MOVE · SPACE JUMP
+        <br />
+        MOUSE1 SHOOT (HOLD FOR AUTO) · R RELOAD · ESC RELEASE
       </div>
     </>
   );
