@@ -3,6 +3,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { Raycaster, Vector2 } from "three";
 import type { Group, Mesh, Object3D, PointLight } from "three";
 import { useGame } from "./store";
+import { playShot, playHit } from "../audio/audio";
 
 const FIRE_INTERVAL = 0.11; // seconds between shots (full auto)
 const BODY_DAMAGE = 25;
@@ -65,6 +66,7 @@ export default function Weapon() {
 
   const fire = () => {
     if (!useGame.getState().tryShoot()) return;
+    playShot();
 
     recoil.current = 1;
     flashTime.current = 0.05;
@@ -95,6 +97,7 @@ export default function Weapon() {
       useGame
         .getState()
         .damageTarget(targetId, isHead ? HEAD_DAMAGE : BODY_DAMAGE);
+      playHit(useGame.getState().hitWasKill, isHead);
     }
   };
 

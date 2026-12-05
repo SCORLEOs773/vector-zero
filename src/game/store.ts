@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { playReload } from "../audio/audio";
 
 export const MAG_SIZE = 20;
 export const TARGET_HP = 100;
@@ -42,6 +43,7 @@ export const useGame = create<GameState>((set, get) => ({
     const { reloading, ammo } = get();
     if (reloading || ammo === MAG_SIZE) return;
     set({ reloading: true });
+    playReload();
     setTimeout(() => set({ ammo: MAG_SIZE, reloading: false }), RELOAD_MS);
   },
 

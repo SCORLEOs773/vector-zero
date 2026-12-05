@@ -1,29 +1,33 @@
+import { useEffect } from "react";
 import Game from "./game/Game";
 import Crosshair from "./ui/Crosshair";
 import Hud from "./ui/Hud";
+import Menu from "./ui/Menu";
+import { useSettings } from "./game/settings";
+import { setVolumes } from "./audio/audio";
 
 export default function App() {
+  const { master, sfx, music, locked } = useSettings();
+
+  // Track whether the mouse is locked (playing) or not (menu/paused)
+  useEffect(() => {
+    const onChange = () =>
+      useSettings.getState().set({ locked: !!document.pointerLockElement });
+    document.addEventListener("pointerlockchange", onChange);
+    return () => document.removeEventListener("pointerlockchange", onChange);
+  }, []);
+
+  // Keep audio volumes in sync; music gets quieter while paused
+  useEffect(() => {
+    setVolumes({ master, sfx, music, duck: !locked });
+  }, [master, sfx, music, locked]);
+
   return (
     <>
       <Game />
       <Crosshair />
       <Hud />
-      <div
-        style={{
-          position: "fixed",
-          top: 16,
-          left: 16,
-          fontSize: 13,
-          opacity: 0.7,
-          pointerEvents: "none",
-          letterSpacing: 1,
-          lineHeight: 1.6,
-        }}
-      >
-        CLICK TO LOCK MOUSE · WASD MOVE · SPACE JUMP
-        <br />
-        MOUSE1 SHOOT (HOLD FOR AUTO) · R RELOAD · ESC RELEASE
-      </div>
+      <Menu />
     </>
   );
 }

@@ -7,8 +7,10 @@ import World from "./World";
 import Player from "./Player";
 import Weapon from "./Weapon";
 import Targets from "./Targets";
+import { useSettings } from "./settings";
 
 export default function Game() {
+  const sensitivity = useSettings((s) => s.sensitivity);
   return (
     <Canvas shadows camera={{ fov: 75, near: 0.1, far: 200 }}>
       <color attach="background" args={["#0a0e1a"]} />
@@ -35,7 +37,7 @@ export default function Game() {
       </Suspense>
 
       <Weapon />
-      <PointerLockControls />
+      <PointerLockControls pointerSpeed={sensitivity} />
 
       <EffectComposer>
         <Bloom

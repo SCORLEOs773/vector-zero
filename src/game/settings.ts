@@ -1,0 +1,21 @@
+import { create } from "zustand";
+
+type SettingsState = {
+  started: boolean; // has the player pressed PLAY at least once
+  locked: boolean; // is the mouse currently locked (= actively playing)
+  sensitivity: number;
+  master: number;
+  sfx: number;
+  music: number;
+  set: (patch: Partial<Omit<SettingsState, "set">>) => void;
+};
+
+export const useSettings = create<SettingsState>((set) => ({
+  started: false,
+  locked: false,
+  sensitivity: 1,
+  master: 0.8,
+  sfx: 0.8,
+  music: 0.5,
+  set: (patch) => set(patch),
+}));
