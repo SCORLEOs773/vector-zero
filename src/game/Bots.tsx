@@ -1,9 +1,11 @@
+import { useEffect, useMemo } from "react";
 import Bot from "./Bot";
-import { useGame, BOT_COUNT_SPIKE } from "./store";
+import { useGame } from "./store";
+import { homesAround, setMaxEngaged } from "./shared";
 
-const HOMES: [number, number, number][] = [
-  [-34, 0, -34], // site A
-  [34, 0, -34], // site B
+const DM_HOMES: [number, number, number][] = [
+  [-34, 0, -34],
+  [34, 0, -34],
   [0, 0, -30],
   [-26, 0, 0],
   [26, 0, 0],
@@ -14,13 +16,24 @@ const HOMES: [number, number, number][] = [
 
 export default function Bots() {
   const mode = useGame((s) => s.mode);
-  // Spike Rush uses the first 5 spots (both sites, mid, and both lanes)
-  const homes = mode === "spike" ? HOMES.slice(0, BOT_COUNT_SPIKE) : HOMES;
+  const site = useGame((s) => s.site);
+  const matchId = useGame((s) => s.matchId);
+  const diff = useGame((s) => s.diff);
+
+  // Spike Rush: the defenders guard the random zone, and there are more of them each sector
+  const homes = useMemo(
+    () => (mode === "spike" && site ? homesAround(site, diff.bots) : DM_HOMES),
+    [mode, site, diff.bots],
+  );
+
+  useEffect(() => {
+    setMaxEngaged(diff.maxEngaged);
+  }, [diff]);
 
   return (
     <>
       {homes.map((h, i) => (
-        <Bot key={i} id={`b${i}`} home={h} />
+        <Bot key={`${matchId}-${i}`} id={`b${i}`} home={h} />
       ))}
     </>
   );

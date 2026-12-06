@@ -12,6 +12,9 @@ import Skyline from "./Skyline";
 import { useSettings } from "./settings";
 import MatchTimer from "./MatchTimer";
 import SpikeSystem from "./SpikeSystem";
+import SiteMarker from "./SiteMarker";
+import Origin from "./Origin";
+import TouchLook from "./TouchLook";
 
 export default function Game() {
   const sensitivity = useSettings((s) => s.sensitivity);
@@ -77,6 +80,9 @@ export default function Game() {
       />
       <MatchTimer />
       <SpikeSystem />
+      <TouchLook />
+      <SiteMarker />
+      <Origin />
       <Suspense fallback={null}>
         <Physics gravity={[0, -22, 0]}>
           <World />

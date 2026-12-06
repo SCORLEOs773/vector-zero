@@ -1,12 +1,25 @@
 import { useEffect, useState } from "react";
+import type { CSSProperties } from "react";
 import {
   useGame,
   MAG_SIZE,
   PLAYER_HP,
   KILL_TARGET,
   DASH_CD_MS,
-  ROUNDS_TO_WIN,
+  LEVELS,
+  MAX_LOSSES,
+  SECTORS,
+  levelOf,
 } from "../game/store";
+import { useNav, isTouchDevice } from "../game/play";
+
+const center: CSSProperties = {
+  position: "fixed",
+  left: "50%",
+  transform: "translateX(-50%)",
+  textAlign: "center",
+  pointerEvents: "none",
+};
 
 function useNow(ms = 100) {
   const [now, setNow] = useState(() => performance.now());
@@ -25,16 +38,7 @@ function DashBar() {
   const pct = ready ? 100 : (1 - left / DASH_CD_MS) * 100;
 
   return (
-    <div
-      style={{
-        position: "fixed",
-        bottom: 24,
-        left: "50%",
-        transform: "translateX(-50%)",
-        textAlign: "center",
-        pointerEvents: "none",
-      }}
-    >
+    <div style={{ ...center, bottom: 24 }}>
       <div
         style={{
           fontSize: 12,
@@ -43,11 +47,11 @@ function DashBar() {
           color: ready ? "#00f0ff" : "#e8f6ff",
         }}
       >
-        DASH · SHIFT
+        {isTouchDevice() ? "DASH · DOUBLE-TAP FIRE" : "DASH · SHIFT"}
       </div>
       <div
         style={{
-          marginTop: 6,
+          margin: "6px auto 0",
           width: 140,
           height: 6,
           background: "rgba(255,255,255,0.12)",
@@ -83,6 +87,31 @@ function Bar({ pct, color }: { pct: number; color: string }) {
   );
 }
 
+// Points toward the corrupted node
+function NavArrow() {
+  const ang = useNav((s) => s.ang);
+  const dist = useNav((s) => s.dist);
+  return (
+    <div style={{ ...center, top: 104 }}>
+      <div
+        style={{
+          display: "inline-block",
+          transform: `rotate(${ang}deg)`,
+          fontSize: 28,
+          lineHeight: 1,
+          color: "#ff2fd6",
+          textShadow: "0 0 10px #ff2fd6",
+        }}
+      >
+        ▲
+      </div>
+      <div style={{ fontSize: 12, letterSpacing: 3, opacity: 0.85 }}>
+        CORRUPTED NODE · {dist}M
+      </div>
+    </div>
+  );
+}
+
 export default function Hud() {
   const mode = useGame((s) => s.mode);
   const phase = useGame((s) => s.phase);
@@ -97,40 +126,36 @@ export default function Hud() {
   const dead = useGame((s) => s.dead);
   const lastHitAt = useGame((s) => s.lastHitAt);
   const timeLeft = useGame((s) => s.timeLeft);
-  const roundNumber = useGame((s) => s.roundNumber);
   const atkWins = useGame((s) => s.atkWins);
   const defWins = useGame((s) => s.defWins);
   const roundWinner = useGame((s) => s.roundWinner);
   const roundReason = useGame((s) => s.roundReason);
-  const plantedSite = useGame((s) => s.plantedSite);
   const plantProgress = useGame((s) => s.plantProgress);
   const defuseProgress = useGame((s) => s.defuseProgress);
-  const siteHint = useGame((s) => s.siteHint);
+  const inSite = useGame((s) => s.inSite);
 
   const spike = mode === "spike";
   const planted = spike && phase === "planted";
+  const level = levelOf(atkWins);
+  const lives = Math.max(0, MAX_LOSSES - defWins);
 
   const hpColor = hp > 60 ? "#00f0ff" : hp > 30 ? "#ffd23f" : "#ff4d6d";
   const mm = Math.floor(timeLeft / 60);
   const ss = String(timeLeft % 60).padStart(2, "0");
-  const timeColor = planted || timeLeft <= 10 ? "#ff4d6d" : "#e8f6ff";
+  const urgent =
+    planted ||
+    (spike && phase === "live" && timeLeft <= 15) ||
+    (!spike && timeLeft <= 30);
+  const timeColor = urgent ? "#ff4d6d" : "#e8f6ff";
 
   const phaseLabel =
     phase === "freeze"
-      ? "PREP"
+      ? "PREPARING SECTOR"
       : phase === "live"
-        ? "ATTACK"
+        ? "FIND THE NODE · PLANT THE SPIKE"
         : phase === "planted"
-          ? `SPIKE PLANTED · SITE ${plantedSite}`
-          : "ROUND OVER";
-
-  const center = {
-    position: "fixed" as const,
-    left: "50%",
-    transform: "translateX(-50%)",
-    textAlign: "center" as const,
-    pointerEvents: "none" as const,
-  };
+          ? "DEFEND THE SPIKE"
+          : "SECTOR RESULT";
 
   return (
     <>
@@ -157,8 +182,8 @@ export default function Hud() {
               style={{
                 fontSize: 11,
                 letterSpacing: 4,
-                color: planted ? "#ff4d6d" : undefined,
-                opacity: planted ? 1 : 0.7,
+                color: urgent ? "#ff4d6d" : undefined,
+                opacity: urgent ? 1 : 0.75,
               }}
             >
               {phaseLabel}
@@ -171,8 +196,9 @@ export default function Hud() {
                 marginTop: 2,
               }}
             >
-              ROUND {roundNumber} · YOU {atkWins} – {defWins} BOTS · FIRST TO{" "}
-              {ROUNDS_TO_WIN}
+              SECTOR {level}/{LEVELS} · {SECTORS[level - 1]} · LIVES{" "}
+              {"◆".repeat(lives)}
+              {"◇".repeat(defWins)}
             </div>
           </>
         ) : (
@@ -182,38 +208,45 @@ export default function Hud() {
         )}
       </div>
 
-      {/* Spike Rush: prompts and bars */}
+      {/* Briefing at the start of each sector */}
       {spike && phase === "freeze" && (
-        <div style={{ ...center, top: "24%" }}>
+        <div style={{ ...center, top: "22%" }}>
           <div style={{ fontSize: 14, letterSpacing: 8, opacity: 0.7 }}>
-            ROUND {roundNumber}
+            SECTOR 0{level}
           </div>
           <div
             style={{
-              fontSize: 26,
-              fontWeight: 700,
-              letterSpacing: 4,
+              fontSize: "clamp(24px, 5vw, 44px)",
+              fontWeight: 800,
+              letterSpacing: 6,
               color: "#ff2fd6",
-              textShadow: "0 0 16px #ff2fd6",
+              textShadow: "0 0 18px #ff2fd6",
             }}
           >
-            PLANT THE SPIKE
+            {SECTORS[level - 1]}
           </div>
           <div
             style={{
               fontSize: 13,
               letterSpacing: 3,
-              opacity: 0.7,
-              marginTop: 6,
+              opacity: 0.8,
+              marginTop: 10,
+              lineHeight: 1.7,
             }}
           >
-            SITE A: FAR LEFT · SITE B: FAR RIGHT
+            LOCATE THE CORRUPTED NODE
+            <br />
+            PLANT THE SPIKE BEFORE TIME RUNS OUT
+            <br />
+            THEN HOLD IT UNTIL THE SECTOR RESETS
           </div>
         </div>
       )}
 
-      {spike && phase === "live" && siteHint && !dead && (
-        <div style={{ ...center, top: "62%" }}>
+      {spike && phase === "live" && <NavArrow />}
+
+      {spike && phase === "live" && inSite && !dead && (
+        <div style={{ ...center, top: "58%" }}>
           <div
             style={{
               fontSize: 16,
@@ -224,7 +257,7 @@ export default function Hud() {
               marginBottom: 8,
             }}
           >
-            HOLD [E] TO PLANT · SITE {siteHint}
+            {isTouchDevice() ? "HOLD [PLANT] BUTTON" : "HOLD [E] TO PLANT"}
           </div>
           {plantProgress > 0 && (
             <div style={{ display: "flex", justifyContent: "center" }}>
@@ -240,11 +273,13 @@ export default function Hud() {
             style={{
               fontSize: 12,
               letterSpacing: 4,
-              opacity: 0.8,
+              opacity: 0.85,
               marginBottom: 6,
             }}
           >
-            {defuseProgress > 0 ? "BOTS ARE DEFUSING!" : "PROTECT THE SPIKE"}
+            {defuseProgress > 0
+              ? "SENTINELS ARE DEFUSING!"
+              : "SENTINELS INBOUND · KEEP THEM OFF THE SPIKE"}
           </div>
           {defuseProgress > 0 && (
             <div style={{ display: "flex", justifyContent: "center" }}>
@@ -258,14 +293,14 @@ export default function Hud() {
         <div style={{ ...center, top: "30%" }}>
           <div
             style={{
-              fontSize: "clamp(30px, 6vw, 64px)",
+              fontSize: "clamp(28px, 6vw, 60px)",
               fontWeight: 800,
               letterSpacing: "0.18em",
               color: roundWinner === "attackers" ? "#00f0ff" : "#ff4d6d",
               textShadow: `0 0 24px ${roundWinner === "attackers" ? "#00f0ff" : "#ff4d6d"}`,
             }}
           >
-            {roundWinner === "attackers" ? "ROUND WON" : "ROUND LOST"}
+            {roundWinner === "attackers" ? "SECTOR CLEARED" : "ATTEMPT FAILED"}
           </div>
           <div
             style={{
@@ -276,6 +311,22 @@ export default function Hud() {
             }}
           >
             {roundReason}
+          </div>
+          <div
+            style={{
+              fontSize: 12,
+              letterSpacing: 4,
+              opacity: 0.6,
+              marginTop: 10,
+            }}
+          >
+            {roundWinner === "attackers"
+              ? atkWins >= LEVELS
+                ? "ZERO POINT REACHED"
+                : "DESCENDING DEEPER INTO THE GRID..."
+              : lives > 0
+                ? "RECOMPILING OPERATIVE..."
+                : "THE GRID COLLAPSES"}
           </div>
         </div>
       )}
@@ -325,7 +376,7 @@ export default function Hud() {
         </div>
         <div
           style={{
-            width: 220,
+            width: 200,
             height: 6,
             background: "rgba(255,255,255,0.12)",
           }}
@@ -344,8 +395,9 @@ export default function Hud() {
 
       <DashBar />
 
-      {/* Ammo */}
+      {/* Ammo (moves up on phones, so the thumbs don't cover it) */}
       <div
+        className="hud-ammo"
         style={{
           position: "fixed",
           bottom: 24,
@@ -358,6 +410,7 @@ export default function Hud() {
           {reloading ? "RELOADING..." : "AMMO"}
         </div>
         <div
+          className="hud-ammo-num"
           style={{
             fontSize: 48,
             fontWeight: 700,
@@ -370,7 +423,6 @@ export default function Hud() {
         </div>
       </div>
 
-      {/* Death screen */}
       {dead && phase !== "roundEnd" && (
         <div
           style={{
@@ -403,7 +455,7 @@ export default function Hud() {
               opacity: 0.7,
             }}
           >
-            {spike ? "WAITING FOR THE ROUND TO END" : "REINITIALIZING..."}
+            {spike ? "WAITING FOR THE SECTOR TO END" : "REINITIALIZING..."}
           </div>
         </div>
       )}

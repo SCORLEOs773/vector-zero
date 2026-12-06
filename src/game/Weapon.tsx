@@ -11,6 +11,7 @@ import type {
 import { useGame } from "./store";
 import { input } from "./shared";
 import { playShot, playHit } from "../audio/audio";
+import { play, touch, isPlaying } from "./play";
 
 const FIRE_INTERVAL = 0.11; // seconds between shots (full auto)
 const BODY_DAMAGE = 25;
@@ -58,7 +59,7 @@ export default function Weapon() {
 
   useEffect(() => {
     const down = (e: MouseEvent) => {
-      if (!document.pointerLockElement) return;
+      if (play.touch || !document.pointerLockElement) return;
       if (e.button === 0) firing.current = true;
       if (e.button === 2) input.ads = true;
     };
@@ -71,7 +72,7 @@ export default function Weapon() {
     };
     const noMenu = (e: Event) => e.preventDefault(); // no browser right-click menu
     const lockChange = () => {
-      if (!document.pointerLockElement) {
+      if (!document.pointerLockElement && !play.touch) {
         firing.current = false;
         input.ads = false;
       }
@@ -152,14 +153,14 @@ export default function Weapon() {
     r.quaternion.copy(camera.quaternion);
 
     cooldown.current -= dt;
-    if (
-      firing.current &&
-      document.pointerLockElement &&
-      cooldown.current <= 0
-    ) {
-      fire();
-      cooldown.current = FIRE_INTERVAL;
-    }
+        if (
+          (firing.current || touch.fire) &&
+          isPlaying() &&
+          cooldown.current <= 0
+        ) {
+          fire();
+          cooldown.current = FIRE_INTERVAL;
+        }
 
     // Recoil animation, with the gun sliding toward the center when aiming
     const a = aim.current;

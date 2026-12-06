@@ -5,13 +5,13 @@ import {
   playDeath,
   playMatchEnd,
   playBeep,
-  playBoom,
   playRoundEnd,
 } from "../audio/audio";
+import { pickSite } from "./shared";
+import { stopPlaying } from "./play";
 
 export type Mode = "deathmatch" | "spike";
 export type Phase = "freeze" | "live" | "planted" | "roundEnd";
-export type Site = "A" | "B";
 export type Side = "attackers" | "defenders";
 
 export const MAG_SIZE = 20;
@@ -24,15 +24,53 @@ export const KILL_TARGET = 20;
 export const MATCH_SECONDS = 180;
 export const DASH_CD_MS = 6000;
 
-// Spike Rush
-export const BOT_COUNT_SPIKE = 5;
+// Spike Rush: 5 sectors, 3 lives
+export const LEVELS = 5;
+export const MAX_LOSSES = 3;
 export const FREEZE_S = 6;
-export const LIVE_S = 100;
-export const SPIKE_FUSE_S = 35;
-export const ROUND_END_S = 4;
-export const ROUNDS_TO_WIN = 5;
+export const ROUND_END_S = 5;
 export const PLANT_S = 3;
-export const DEFUSE_S = 5;
+export const SECTORS = [
+  "BOOT PLANE",
+  "WIREFRAME DEPTHS",
+  "NULL CORRIDOR",
+  "FRACTAL CORE",
+  "ZERO POINT",
+];
+
+export const levelOf = (atkWins: number) => Math.min(LEVELS, atkWins + 1);
+
+export type Difficulty = {
+  bots: number;
+  damage: number;
+  fireEvery: number;
+  notice: number;
+  sight: number;
+  maxEngaged: number;
+  accuracy: number;
+  speed: number;
+  liveS: number; // time to find the zone and plant
+  fuseS: number; // time you must hold the spike after planting
+  defuseS: number; // how long a bot needs to defuse
+};
+
+// Sector 1 is gentle, sector 5 is brutal
+export function difficultyFor(level: number): Difficulty {
+  const t = (Math.min(Math.max(level, 1), LEVELS) - 1) / (LEVELS - 1);
+  return {
+    bots: Math.round(3 + t * 5), // 3 -> 8
+    damage: Math.round(6 + t * 6), // 6 -> 12
+    fireEvery: 1.1 - t * 0.45,
+    notice: 0.7 - t * 0.35,
+    sight: 26 + t * 14,
+    maxEngaged: level >= 4 ? 3 : 2,
+    accuracy: 0.45 + t * 0.2,
+    speed: 1 + t * 0.3,
+    liveS: Math.round(120 - t * 40), // 120s -> 80s
+    fuseS: Math.round(40 - t * 10), // 40s -> 30s
+    defuseS: 6 - t * 2, // 6s -> 4s
+  };
+}
 
 type FrozenCheck = { mode: Mode; phase: Phase };
 const isFrozen = (s: FrozenCheck) =>
@@ -62,14 +100,15 @@ type GameState = {
   dashReadyAt: number;
   // spike rush
   roundNumber: number;
-  atkWins: number;
-  defWins: number;
+  atkWins: number; // sectors cleared
+  defWins: number; // attempts lost
   roundWinner: Side | null;
   roundReason: string;
-  plantedSite: Site | null;
+  site: { x: number; z: number } | null;
+  diff: Difficulty;
   plantProgress: number;
   defuseProgress: number;
-  siteHint: Site | null;
+  inSite: boolean;
 
   tryShoot: () => boolean;
   reload: () => void;
@@ -82,10 +121,10 @@ type GameState = {
   startRound: () => void;
   endRound: (winner: Side, reason: string) => void;
   advancePhase: () => void;
-  plantSpike: (site: Site) => void;
+  plantSpike: () => void;
   setPlantProgress: (n: number) => void;
   setDefuseProgress: (n: number) => void;
-  setSiteHint: (s: Site | null) => void;
+  setInSite: (b: boolean) => void;
 };
 
 function freshState(mode: Mode, matchId: number, respawnCount: number) {
@@ -116,10 +155,11 @@ function freshState(mode: Mode, matchId: number, respawnCount: number) {
     defWins: 0,
     roundWinner: null as Side | null,
     roundReason: "",
-    plantedSite: null as Site | null,
+    site: mode === "spike" ? pickSite() : null,
+    diff: difficultyFor(mode === "spike" ? 1 : 3),
     plantProgress: 0,
     defuseProgress: 0,
-    siteHint: null as Site | null,
+    inSite: false,
   };
 }
 
@@ -179,18 +219,17 @@ export const useGame = create<GameState>((set, get) => ({
       }
       const matchAtKill = s.matchId;
       setTimeout(() => {
-        // Don't respawn into a different match
         if (get().matchId === matchAtKill) {
           set((st) => ({ targetHp: { ...st.targetHp, [id]: TARGET_HP } }));
         }
       }, RESPAWN_MS);
     } else {
-      // Spike Rush: no respawns. All defenders dead = attackers win.
+      // Spike Rush: no respawns. All defenders dead = you win the sector.
       let allDead = true;
-      for (let i = 0; i < BOT_COUNT_SPIKE; i++) {
+      for (let i = 0; i < s.diff.bots; i++) {
         if ((s.targetHp[`b${i}`] ?? TARGET_HP) > 0) allDead = false;
       }
-      if (allDead) get().endRound("attackers", "ALL DEFENDERS ELIMINATED");
+      if (allDead) get().endRound("attackers", "ALL SENTINELS ELIMINATED");
     }
   },
 
@@ -224,8 +263,7 @@ export const useGame = create<GameState>((set, get) => ({
         }));
       }, PLAYER_RESPAWN_MS);
     } else if (s.phase !== "planted") {
-      // One life per round. If the spike is already down, the round plays out.
-      get().endRound("defenders", "ATTACKER ELIMINATED");
+      get().endRound("defenders", "OPERATIVE ELIMINATED");
     }
   },
 
@@ -235,7 +273,7 @@ export const useGame = create<GameState>((set, get) => ({
     if (get().matchOver) return;
     set({ matchOver: true });
     playMatchEnd();
-    if (document.pointerLockElement) document.exitPointerLock();
+    stopPlaying();
   },
 
   startMatch: (mode) =>
@@ -251,10 +289,9 @@ export const useGame = create<GameState>((set, get) => ({
       timeLeft: FREEZE_S,
       roundWinner: null,
       roundReason: "",
-      plantedSite: null,
       plantProgress: 0,
       defuseProgress: 0,
-      siteHint: null,
+      inSite: false,
       targetHp: {},
       playerHp: PLAYER_HP,
       dead: false,
@@ -262,8 +299,10 @@ export const useGame = create<GameState>((set, get) => ({
       reloading: false,
       dashReadyAt: 0,
       roundNumber: s.roundNumber + 1,
-      matchId: s.matchId + 1, // resets bots and cancels old timers
-      respawnCount: s.respawnCount + 1, // teleports the player to a spawn
+      diff: difficultyFor(levelOf(s.atkWins)),
+      site: pickSite(), // a new random zone every attempt
+      matchId: s.matchId + 1,
+      respawnCount: s.respawnCount + 1,
     })),
 
   endRound: (winner, reason) => {
@@ -279,7 +318,7 @@ export const useGame = create<GameState>((set, get) => ({
       score: s.score + (winner === "attackers" ? 150 : 0),
       plantProgress: 0,
       defuseProgress: 0,
-      siteHint: null,
+      inSite: false,
     });
     playRoundEnd(winner === "attackers");
   },
@@ -290,32 +329,29 @@ export const useGame = create<GameState>((set, get) => ({
     if (s.matchOver) return;
     switch (s.phase) {
       case "freeze":
-        set({ phase: "live", timeLeft: LIVE_S });
+        set({ phase: "live", timeLeft: s.diff.liveS });
         break;
       case "live":
-        get().endRound("defenders", "TIME EXPIRED");
+        get().endRound("defenders", "TIME EXPIRED: NODE NOT SPIKED");
         break;
       case "planted":
-        playBoom();
-        get().endRound("attackers", "SPIKE DETONATED");
+        get().endRound("attackers", "SPIKE DETONATED: SECTOR RESET");
         break;
       case "roundEnd":
-        if (s.atkWins >= ROUNDS_TO_WIN || s.defWins >= ROUNDS_TO_WIN)
-          get().endMatch();
+        if (s.atkWins >= LEVELS || s.defWins >= MAX_LOSSES) get().endMatch();
         else get().startRound();
         break;
     }
   },
 
-  plantSpike: (site) => {
+  plantSpike: () => {
     const s = get();
     if (s.phase !== "live" || s.dead) return;
     set({
       phase: "planted",
-      timeLeft: SPIKE_FUSE_S,
-      plantedSite: site,
+      timeLeft: s.diff.fuseS,
       plantProgress: 0,
-      siteHint: null,
+      inSite: false,
       score: s.score + 50,
     });
     playBeep(true);
@@ -323,5 +359,5 @@ export const useGame = create<GameState>((set, get) => ({
 
   setPlantProgress: (n) => set({ plantProgress: n }),
   setDefuseProgress: (n) => set({ defuseProgress: n }),
-  setSiteHint: (site) => set({ siteHint: site }),
+  setInSite: (b) => set({ inSite: b }),
 }));

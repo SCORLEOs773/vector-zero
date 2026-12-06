@@ -1,5 +1,6 @@
-import { useGame, KILL_TARGET, ROUNDS_TO_WIN } from "../game/store";
+import { useGame, KILL_TARGET, LEVELS } from "../game/store";
 import { initAudio } from "../audio/audio";
+import { startPlaying } from "../game/play";
 
 function Stat({ label, value }: { label: string; value: string | number }) {
   return (
@@ -31,22 +32,24 @@ export default function Results() {
   const hits = useGame((s) => s.hits);
   const headshots = useGame((s) => s.headshots);
   const atkWins = useGame((s) => s.atkWins);
-  const defWins = useGame((s) => s.defWins);
 
   if (!matchOver) return null;
 
   const spike = mode === "spike";
-  const won = spike ? atkWins >= ROUNDS_TO_WIN : kills >= KILL_TARGET;
-  const title = won ? "VICTORY" : spike ? "DEFEAT" : "TIME UP";
+  const won = spike ? atkWins >= LEVELS : kills >= KILL_TARGET;
+  const title = won ? "VICTORY" : spike ? "GRID COLLAPSED" : "TIME UP";
+  const sub = spike
+    ? won
+      ? "ZERO POINT REACHED · THE SIMULATION REBOOTS"
+      : `SECTORS CLEARED ${atkWins}/${LEVELS} · THE GRID FALLS BACK TO (0, 0, 0)`
+    : "SIMULATION CYCLE COMPLETE";
   const accuracy = shots > 0 ? Math.round((hits / shots) * 100) : 0;
   const kd = deaths === 0 ? kills.toFixed(2) : (kills / deaths).toFixed(2);
 
   const again = () => {
     initAudio();
     useGame.getState().resetMatch();
-    const canvas = document.querySelector("canvas");
-    if (canvas)
-      void Promise.resolve(canvas.requestPointerLock()).catch(() => {});
+    startPlaying();
   };
 
   const color = won ? "#00f0ff" : "#ff2fd6";
@@ -61,7 +64,9 @@ export default function Results() {
         flexDirection: "column",
         alignItems: "center",
         justifyContent: "center",
-        gap: 32,
+        gap: 28,
+        padding: 16,
+        overflowY: "auto",
         background:
           "radial-gradient(circle at center, rgba(10,14,26,0.9), rgba(5,7,14,0.97))",
       }}
@@ -69,9 +74,9 @@ export default function Results() {
       <div style={{ textAlign: "center" }}>
         <div
           style={{
-            fontSize: "clamp(40px, 9vw, 92px)",
+            fontSize: "clamp(34px, 8vw, 88px)",
             fontWeight: 800,
-            letterSpacing: "0.18em",
+            letterSpacing: "0.16em",
             color,
             textShadow: `0 0 28px ${color}, 0 0 64px ${color}`,
           }}
@@ -79,11 +84,14 @@ export default function Results() {
           {title}
         </div>
         <div
-          style={{ marginTop: 8, fontSize: 13, letterSpacing: 6, opacity: 0.6 }}
+          style={{
+            marginTop: 8,
+            fontSize: 13,
+            letterSpacing: 4,
+            opacity: 0.65,
+          }}
         >
-          {spike
-            ? `SPIKE RUSH · ${atkWins} – ${defWins}`
-            : "SIMULATION CYCLE COMPLETE"}
+          {sub}
         </div>
       </div>
 

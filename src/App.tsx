@@ -4,21 +4,33 @@ import Crosshair from "./ui/Crosshair";
 import Hud from "./ui/Hud";
 import Menu from "./ui/Menu";
 import Results from "./ui/Results";
+import Lore from "./ui/Lore";
+import TouchControls from "./ui/TouchControls";
 import { useSettings } from "./game/settings";
+import { play, stopPlaying } from "./game/play";
 import { setVolumes } from "./audio/audio";
 
 export default function App() {
   const { master, sfx, music, locked } = useSettings();
 
-  // Track whether the mouse is locked (playing) or not (menu/paused)
   useEffect(() => {
+    // Desktop: locked = pointer lock. Phone: locked = touch play.
     const onChange = () =>
-      useSettings.getState().set({ locked: !!document.pointerLockElement });
+      useSettings
+        .getState()
+        .set({ locked: !!document.pointerLockElement || play.touch });
+    // Phone: pause if the app goes to the background
+    const onVis = () => {
+      if (document.hidden && play.touch) stopPlaying();
+    };
     document.addEventListener("pointerlockchange", onChange);
-    return () => document.removeEventListener("pointerlockchange", onChange);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      document.removeEventListener("pointerlockchange", onChange);
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, []);
 
-  // Keep audio volumes in sync; music gets quieter while paused
   useEffect(() => {
     setVolumes({ master, sfx, music, duck: !locked });
   }, [master, sfx, music, locked]);
@@ -28,8 +40,11 @@ export default function App() {
       <Game />
       <Crosshair />
       <Hud />
+      <TouchControls />
       <Menu />
       <Results />
+      <Lore />
+      <div className="rotate-hint">ROTATE YOUR DEVICE TO LANDSCAPE</div>
     </>
   );
 }

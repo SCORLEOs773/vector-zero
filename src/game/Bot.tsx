@@ -10,23 +10,21 @@ import {
   tryEngage,
   releaseEngage,
   isEngaged,
+  findPath,
+  nearBlock,
 } from "./shared";
-import { BLOCKS, SITES } from "./World";
+import { isPlaying } from "./play";
 import { playEnemyShot } from "../audio/audio";
 import Humanoid from "./Humanoid";
 
 const WALK = 2.5;
 const CHASE = 3.8;
 const STRAFE = 2.2;
-const SIGHT = 32;
 const CLOSE = 5;
 const CONE = 0.45;
 const KEEP_DIST = 10;
-const NOTICE_BASE = 0.5;
 const LOSE_TIME = 3.5;
-const FIRE_EVERY = 0.85;
 const FIRST_SHOT_DELAY = 0.3;
-const DAMAGE = 10;
 const BOT_EYE = 1.6;
 const PLAYER_EYE = 0.7;
 const LIMIT = 48.4;
@@ -34,30 +32,20 @@ const SEPARATION = 1.4;
 
 type Props = { id: string; home: [number, number, number] };
 
-function isBlocked(x: number, z: number) {
-  return BLOCKS.some(
-    (b) =>
-      Math.abs(x - b.pos[0]) < b.size[0] / 2 + 1.5 &&
-      Math.abs(z - b.pos[2]) < b.size[2] / 2 + 1.5,
-  );
-}
-
-// Deathmatch: patrol anywhere
 function randomWaypoint(): [number, number] {
   for (let i = 0; i < 12; i++) {
     const x = (Math.random() - 0.5) * 88;
     const z = (Math.random() - 0.5) * 88;
-    if (!isBlocked(x, z)) return [x, z];
+    if (!nearBlock(x, z, 1.5)) return [x, z];
   }
   return [0, 10];
 }
 
-// Spike Rush: defenders stay around their post
 function waypointNear(home: [number, number, number]): [number, number] {
   for (let i = 0; i < 12; i++) {
     const x = Math.max(-46, Math.min(46, home[0] + (Math.random() - 0.5) * 16));
     const z = Math.max(-46, Math.min(46, home[2] + (Math.random() - 0.5) * 16));
-    if (!isBlocked(x, z)) return [x, z];
+    if (!nearBlock(x, z, 1.5)) return [x, z];
   }
   return [home[0], home[2]];
 }
@@ -70,7 +58,6 @@ export default function Bot({ id, home }: Props) {
   const group = useRef<Group>(null);
   const flash = useRef<Mesh>(null);
   const walk = useRef(0);
-  const lastMatch = useRef(-1);
   const wasDead = useRef(false);
   const lastHp = useRef(TARGET_HP);
   const alert = useRef(0);
@@ -85,8 +72,12 @@ export default function Bot({ id, home }: Props) {
   const wpT = useRef(0);
   const lastKnown = useRef({ x: 0, z: 0 });
   const hasLast = useRef(false);
+  // pathfinding
+  const path = useRef<[number, number][]>([]);
+  const pathIdx = useRef(0);
+  const pathT = useRef(0);
+  const pathGoal = useRef({ x: 1e9, z: 1e9 });
 
-  // If this bot is removed (mode switch), clean up its shared state
   useEffect(
     () => () => {
       botPositions.delete(id);
@@ -97,35 +88,14 @@ export default function Bot({ id, home }: Props) {
 
   useFrame((_, rawDt) => {
     const g = group.current;
-    if (!g) return;
-    // Nothing moves while paused or on the menu
-    if (!document.pointerLockElement) return;
+    if (!g || !isPlaying()) return;
 
     const dt = Math.min(rawDt, 0.05);
     const st = useGame.getState();
+    const D = st.diff;
     const curHp = st.targetHp[id] ?? TARGET_HP;
     const p = g.position;
-
-    const reset = () => {
-      p.set(home[0], 0, home[2]);
-      releaseEngage(id);
-      lastHp.current = TARGET_HP;
-      alert.current = 0;
-      notice.current = 0;
-      lostT.current = 0;
-      seen.current = 0;
-      cooldown.current = 1;
-      hasLast.current = false;
-      wasDead.current = false;
-      walk.current = 0;
-      wp.current = [home[0], home[2]];
-    };
-
-    // New match or new round: everyone back home
-    if (st.matchId !== lastMatch.current) {
-      lastMatch.current = st.matchId;
-      reset();
-    }
+    const chase = CHASE * D.speed;
 
     if (curHp <= 0) {
       wasDead.current = true;
@@ -133,7 +103,18 @@ export default function Bot({ id, home }: Props) {
       botPositions.delete(id);
       return;
     }
-    if (wasDead.current) reset();
+    if (wasDead.current) {
+      // Deathmatch respawn
+      wasDead.current = false;
+      p.set(home[0], 0, home[2]);
+      lastHp.current = TARGET_HP;
+      alert.current = 0;
+      notice.current = 0;
+      lostT.current = 0;
+      seen.current = 0;
+      hasLast.current = false;
+      path.current = [];
+    }
 
     botPositions.set(id, p);
     walk.current = 0;
@@ -159,7 +140,7 @@ export default function Bot({ id, home }: Props) {
     const dist = Math.max(0.001, Math.hypot(dx, dz));
 
     const move = (mx: number, mz: number, speed: number) => {
-      walk.current = speed / CHASE;
+      walk.current = Math.min(1, speed / CHASE);
       p.x += mx * speed * dt;
       p.z += mz * speed * dt;
       for (const [oid, o] of botPositions) {
@@ -178,8 +159,47 @@ export default function Bot({ id, home }: Props) {
       p.z = Math.max(-LIMIT, Math.min(LIMIT, p.z));
     };
 
+    // Walk to a point, routing around walls with A*
+    const goTo = (tx: number, tz: number, speed: number) => {
+      pathT.current -= dt;
+      const moved = Math.hypot(
+        tx - pathGoal.current.x,
+        tz - pathGoal.current.z,
+      );
+      if (pathT.current <= 0 || moved > 3) {
+        path.current = findPath(p.x, p.z, tx, tz);
+        pathIdx.current = 0;
+        pathGoal.current = { x: tx, z: tz };
+        pathT.current = 1 + Math.random() * 0.5;
+      }
+      let t = path.current[pathIdx.current];
+      while (t && Math.hypot(t[0] - p.x, t[1] - p.z) < 0.9) {
+        pathIdx.current++;
+        t = path.current[pathIdx.current];
+      }
+      const wx = t ? t[0] : tx;
+      const wz = t ? t[1] : tz;
+      const d = Math.hypot(wx - p.x, wz - p.z);
+      if (d > 0.05) {
+        g.rotation.y = Math.atan2(wx - p.x, wz - p.z);
+        move((wx - p.x) / d, (wz - p.z) / d, speed);
+      }
+    };
+
+    const shoot = (accMul: number) => {
+      seen.current += dt;
+      cooldown.current -= dt;
+      if (seen.current >= FIRST_SHOT_DELAY && cooldown.current <= 0) {
+        cooldown.current = D.fireEvery * (0.8 + Math.random() * 0.4);
+        flashT.current = 0.06;
+        playEnemyShot(dist);
+        const chance = Math.max(0.08, (D.accuracy - dist * 0.012) * accMul);
+        if (Math.random() < chance) st.damagePlayer(D.damage);
+      }
+    };
+
     let canSee = false;
-    if (!st.dead && dist < SIGHT) {
+    if (!st.dead && dist < D.sight) {
       const fx = Math.sin(g.rotation.y);
       const fz = Math.cos(g.rotation.y);
       const dot = (fx * dx + fz * dz) / dist;
@@ -206,81 +226,62 @@ export default function Bot({ id, home }: Props) {
       lostT.current += dt;
     }
 
-    if (canSee && notice.current >= NOTICE_BASE + dist * 0.02) tryEngage(id);
+    if (canSee && notice.current >= D.notice + dist * 0.02) tryEngage(id);
     if (lostT.current > LOSE_TIME || st.dead) releaseEngage(id);
 
     const engaged = isEngaged(id);
     const fighting = canSee && (engaged || alert.current > 0);
+    const site = st.phase === "planted" ? st.site : null;
 
-    // Where the planted spike is (if any)
-    const spikeSite =
-      st.phase === "planted"
-        ? SITES.find((s) => s.name === st.plantedSite)
-        : undefined;
-
-    if (fighting) {
-      seen.current += dt;
-      g.rotation.y = Math.atan2(dx, dz);
-      const nx = dx / dist;
-      const nz = dz / dist;
-
+    if (site) {
+      // RETAKE: the spike is down. Every bot runs to it, and only the engaged ones shoot on the way.
+      const sd = Math.hypot(site.x - p.x, site.z - p.z);
+      if (sd > 1.2) goTo(site.x, site.z, chase);
+      const shooting =
+        canSee && dist < 20 && (engaged || alert.current > 0 || sd < 4);
+      if (shooting) {
+        g.rotation.y = Math.atan2(dx, dz);
+        shoot(sd > 1.2 ? 0.7 : 1);
+      } else {
+        seen.current = 0;
+        if (sd <= 1.2 && canSee) g.rotation.y = Math.atan2(dx, dz);
+      }
+    } else if (fighting) {
       if (dist > KEEP_DIST) {
-        move(nx, nz, CHASE);
+        goTo(playerPos.x, playerPos.z, chase);
       } else {
         strafeT.current -= dt;
         if (strafeT.current <= 0) {
           strafeDir.current = Math.random() < 0.5 ? -1 : 1;
           strafeT.current = 1 + Math.random() * 1.5;
         }
+        const nx = dx / dist;
+        const nz = dz / dist;
         move(nz * strafeDir.current, -nx * strafeDir.current, STRAFE);
       }
-
-      cooldown.current -= dt;
-      if (seen.current >= FIRST_SHOT_DELAY && cooldown.current <= 0) {
-        cooldown.current = FIRE_EVERY * (0.8 + Math.random() * 0.4);
-        flashT.current = 0.06;
-        playEnemyShot(dist);
-        const chance = Math.max(0.1, 0.6 - dist * 0.012);
-        if (Math.random() < chance) st.damagePlayer(DAMAGE);
-      }
+      g.rotation.y = Math.atan2(dx, dz);
+      shoot(1);
     } else if ((engaged || alert.current > 0) && hasLast.current) {
       seen.current = 0;
-      const lx = lastKnown.current.x - p.x;
-      const lz = lastKnown.current.z - p.z;
-      const d = Math.hypot(lx, lz);
-      if (d > 1.5) {
-        g.rotation.y = Math.atan2(lx, lz);
-        move(lx / d, lz / d, CHASE);
-      } else {
-        g.rotation.y += dt * 1.5;
-      }
+      const d = Math.hypot(
+        lastKnown.current.x - p.x,
+        lastKnown.current.z - p.z,
+      );
+      if (d > 1.5) goTo(lastKnown.current.x, lastKnown.current.z, chase);
+      else g.rotation.y += dt * 1.5;
     } else if (canSee) {
       seen.current = 0;
       g.rotation.y = Math.atan2(dx, dz);
-    } else if (spikeSite) {
-      // Spike is down: run to it and stand on it to defuse
-      seen.current = 0;
-      const sx = spikeSite.pos[0] - p.x;
-      const sz = spikeSite.pos[2] - p.z;
-      const d = Math.hypot(sx, sz);
-      if (d > 1.2) {
-        g.rotation.y = Math.atan2(sx, sz);
-        move(sx / d, sz / d, CHASE);
-      }
     } else {
-      // Patrol (Spike Rush: stay near the post)
       seen.current = 0;
       wpT.current -= dt;
-      const wx = wp.current[0] - p.x;
-      const wz = wp.current[1] - p.z;
-      const wd = Math.hypot(wx, wz);
-      if (wd < 1 || wpT.current <= 0) {
+      const wd = Math.hypot(wp.current[0] - p.x, wp.current[1] - p.z);
+      if (wd < 1.2 || wpT.current <= 0) {
         wp.current =
           st.mode === "spike" ? waypointNear(home) : randomWaypoint();
         wpT.current = 8;
       } else {
-        g.rotation.y = Math.atan2(wx, wz);
-        move(wx / wd, wz / wd, WALK);
+        goTo(wp.current[0], wp.current[1], WALK);
       }
     }
 

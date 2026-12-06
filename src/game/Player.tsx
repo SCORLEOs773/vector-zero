@@ -5,7 +5,8 @@ import type { RapierRigidBody } from "@react-three/rapier";
 import { Vector3 } from "three";
 import { useKeys } from "./useKeys";
 import { useGame, DASH_CD_MS } from "./store";
-import { playerPos, input } from "./shared";
+import { playerPos, input, SPAWN_POINTS } from "./shared";
+import { isPlaying, play, touch } from "./play";
 import { playStep, playJump, playDash } from "../audio/audio";
 
 const SPEED = 7;
@@ -16,13 +17,6 @@ const GROUND_CHECK_DIST = 1.05;
 const STEP_INTERVAL = 0.36;
 const DASH_SPEED = 26;
 const DASH_TIME = 0.16;
-
-const SPAWNS: [number, number, number][] = [
-  [0, 3, 42],
-  [-30, 3, 42],
-  [30, 3, 42],
-  [0, 3, 32],
-];
 
 const forward = new Vector3();
 const right = new Vector3();
@@ -45,7 +39,6 @@ export default function Player() {
     const k = keys.current;
     const game = useGame.getState();
 
-    // Spike Rush prep phase and round-over: you can look around but not move
     const frozen =
       game.mode === "spike" &&
       (game.phase === "freeze" || game.phase === "roundEnd");
@@ -53,7 +46,7 @@ export default function Player() {
     // Respawn: teleport to a random spawn point
     if (game.respawnCount !== lastRespawn.current) {
       lastRespawn.current = game.respawnCount;
-      const s = SPAWNS[Math.floor(Math.random() * SPAWNS.length)];
+      const s = SPAWN_POINTS[Math.floor(Math.random() * SPAWN_POINTS.length)];
       b.setTranslation({ x: s[0], y: s[1], z: s[2] }, true);
       b.setLinvel({ x: 0, y: 0, z: 0 }, true);
       dashT.current = 0;
@@ -70,18 +63,27 @@ export default function Player() {
       if (k.KeyS) direction.sub(forward);
       if (k.KeyD) direction.add(right);
       if (k.KeyA) direction.sub(right);
+      if (play.touch) {
+        // joystick: up on the stick = forward
+        direction.addScaledVector(forward, -touch.moveY);
+        direction.addScaledVector(right, touch.moveX);
+      }
     }
-    direction.normalize().multiplyScalar(SPEED * (input.ads ? ADS_SPEED : 1));
+    const len = direction.length();
+    if (len > 1) direction.divideScalar(len);
+    direction.multiplyScalar(SPEED * (input.ads ? ADS_SPEED : 1));
 
-    // Dash (Shift)
+    // Dash: Shift, or double-tap on the fire button
     const shift = !!k.ShiftLeft;
+    const wantsDash = (shift && !prevShift.current) || touch.dash;
+    touch.dash = false;
+    prevShift.current = shift;
     if (
-      shift &&
-      !prevShift.current &&
+      wantsDash &&
       !game.dead &&
       !frozen &&
       !game.matchOver &&
-      document.pointerLockElement &&
+      isPlaying() &&
       performance.now() >= game.dashReadyAt
     ) {
       dashT.current = DASH_TIME;
@@ -90,7 +92,6 @@ export default function Player() {
       useGame.setState({ dashReadyAt: performance.now() + DASH_CD_MS });
       playDash();
     }
-    prevShift.current = shift;
 
     const t = b.translation();
     playerPos.set(t.x, t.y, t.z);
@@ -111,18 +112,19 @@ export default function Player() {
       ) !== null;
 
     let vy = b.linvel().y;
-    if (!game.dead && !frozen && k.Space && grounded && vy <= 0.1) {
+    if (
+      !game.dead &&
+      !frozen &&
+      (k.Space || touch.jump) &&
+      grounded &&
+      vy <= 0.1
+    ) {
       vy = JUMP_SPEED;
       playJump();
     }
 
     const moving = direction.lengthSq() > 0;
-    if (
-      grounded &&
-      moving &&
-      dashT.current <= 0 &&
-      document.pointerLockElement
-    ) {
+    if (grounded && moving && dashT.current <= 0 && isPlaying()) {
       stepTimer.current -= dt;
       if (stepTimer.current <= 0) {
         playStep();

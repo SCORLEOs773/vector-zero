@@ -1,6 +1,5 @@
 import { Edges, Grid } from "@react-three/drei";
 import { RigidBody } from "@react-three/rapier";
-import { DoubleSide } from "three";
 
 type Vec3 = [number, number, number];
 
@@ -63,11 +62,6 @@ export const BLOCKS: Block[] = [
   { pos: [34, 1.5, 30], size: [5, 3, 5], color: COVER, edge: MAG },
 ];
 
-export const SITES: { name: string; pos: Vec3; color: string }[] = [
-  { name: "A", pos: [-34, 0.03, -34], color: CYAN },
-  { name: "B", pos: [34, 0.03, -34], color: MAG },
-];
-
 export default function World() {
   return (
     <>
@@ -92,35 +86,6 @@ export default function World() {
         fadeDistance={120}
         infiniteGrid={false}
       />
-
-      {/* Site markers painted on the floor (the rounds mode will use these later) */}
-      {SITES.map((s) => (
-        <group
-          key={s.name}
-          position={s.pos}
-          rotation={[-Math.PI / 2, 0, 0]}
-          userData={{ noHit: true }}
-        >
-          <mesh>
-            <ringGeometry args={[6.4, 7, 64]} />
-            <meshBasicMaterial
-              color={s.color}
-              toneMapped={false}
-              side={DoubleSide}
-            />
-          </mesh>
-          <mesh>
-            <circleGeometry args={[6.4, 64]} />
-            <meshBasicMaterial
-              color={s.color}
-              transparent
-              opacity={0.08}
-              depthWrite={false}
-              side={DoubleSide}
-            />
-          </mesh>
-        </group>
-      ))}
 
       {/* Blocks with neon outlines */}
       {BLOCKS.map((b, i) => (

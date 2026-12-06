@@ -1,19 +1,18 @@
 import { useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { useGame } from "./store";
+import { isPlaying } from "./play";
 
-// Counts down only while the mouse is locked (= actually playing).
-// This is the fix for the timer ticking behind the menu on page load.
+// Counts down only while actually playing (mouse locked, or touch play)
 export default function MatchTimer() {
   const acc = useRef(0);
   const lastKey = useRef("");
 
   useFrame((_, dt) => {
-    if (!document.pointerLockElement) return;
+    if (!isPlaying()) return;
     const st = useGame.getState();
     if (st.matchOver) return;
 
-    // Every new match or phase starts counting from a clean second
     const key = `${st.matchId}-${st.phase}`;
     if (key !== lastKey.current) {
       lastKey.current = key;

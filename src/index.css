@@ -84,3 +84,197 @@ body,
     opacity: 0;
   }
 }
+
+html {
+  touch-action: manipulation;
+  overscroll-behavior: none;
+}
+body {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* Phones: ammo moves up so the thumbs don't cover it */
+@media (pointer: coarse) {
+  .hud-ammo {
+    top: 112px !important;
+    bottom: auto !important;
+    right: 24px !important;
+  }
+  .hud-ammo-num {
+    font-size: 30px !important;
+  }
+}
+
+.rotate-hint {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 24px;
+  letter-spacing: 4px;
+  font-weight: 700;
+  color: #00f0ff;
+  background: #05070e;
+}
+@media (orientation: portrait) and (pointer: coarse) {
+  .rotate-hint {
+    display: flex;
+  }
+}
+
+/* ---------- Lore screen ---------- */
+.lore {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  overflow: hidden;
+  cursor: pointer;
+  background: radial-gradient(ellipse at 50% 35%, #1b0f3a 0%, #070913 70%);
+}
+.lore-grid {
+  position: absolute;
+  left: -50%;
+  right: -50%;
+  bottom: 0;
+  height: 62%;
+  background-image:
+    linear-gradient(rgba(0, 240, 255, 0.55) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 240, 255, 0.55) 1px, transparent 1px);
+  background-size: 64px 64px;
+  transform: perspective(380px) rotateX(68deg);
+  transform-origin: bottom;
+  animation: lore-grid-move 1.6s linear infinite;
+  -webkit-mask-image: linear-gradient(to top, #000 10%, transparent 95%);
+  mask-image: linear-gradient(to top, #000 10%, transparent 95%);
+}
+@keyframes lore-grid-move {
+  to {
+    background-position: 0 64px;
+  }
+}
+.lore-scene {
+  position: absolute;
+  top: 12%;
+  left: 50%;
+  width: 0;
+  height: 0;
+  perspective: 700px;
+}
+.cube {
+  --s: 130px;
+  position: absolute;
+  left: calc(var(--s) / -2);
+  top: calc(var(--s) / -2);
+  width: var(--s);
+  height: var(--s);
+  transform-style: preserve-3d;
+  animation: cube-spin 14s linear infinite;
+}
+.cube.small {
+  --s: 64px;
+  animation: cube-spin-rev 9s linear infinite;
+}
+.cube .face {
+  position: absolute;
+  inset: 0;
+  border: 2px solid #ff2fd6;
+  background: rgba(255, 47, 214, 0.05);
+  box-shadow:
+    0 0 18px rgba(255, 47, 214, 0.5),
+    inset 0 0 18px rgba(255, 47, 214, 0.25);
+}
+.cube.small .face {
+  border-color: #00f0ff;
+  background: rgba(0, 240, 255, 0.06);
+  box-shadow:
+    0 0 14px rgba(0, 240, 255, 0.6),
+    inset 0 0 14px rgba(0, 240, 255, 0.3);
+}
+.f1 {
+  transform: translateZ(calc(var(--s) / 2));
+}
+.f2 {
+  transform: rotateY(90deg) translateZ(calc(var(--s) / 2));
+}
+.f3 {
+  transform: rotateY(180deg) translateZ(calc(var(--s) / 2));
+}
+.f4 {
+  transform: rotateY(-90deg) translateZ(calc(var(--s) / 2));
+}
+.f5 {
+  transform: rotateX(90deg) translateZ(calc(var(--s) / 2));
+}
+.f6 {
+  transform: rotateX(-90deg) translateZ(calc(var(--s) / 2));
+}
+@keyframes cube-spin {
+  from {
+    transform: rotateX(-20deg) rotateY(0deg);
+  }
+  to {
+    transform: rotateX(-20deg) rotateY(360deg);
+  }
+}
+@keyframes cube-spin-rev {
+  from {
+    transform: rotateX(30deg) rotateY(360deg);
+  }
+  to {
+    transform: rotateX(30deg) rotateY(0deg);
+  }
+}
+.lore-box {
+  position: absolute;
+  left: 50%;
+  bottom: 9%;
+  transform: translateX(-50%);
+  width: min(680px, 90vw);
+  padding: 18px 22px;
+  background: rgba(7, 9, 19, 0.78);
+  border: 1px solid rgba(0, 240, 255, 0.5);
+  box-shadow: 0 0 24px rgba(0, 240, 255, 0.25);
+}
+.lore-tag {
+  font-size: 12px;
+  letter-spacing: 4px;
+  color: #ff2fd6;
+  margin-bottom: 10px;
+}
+.lore-text {
+  font-size: clamp(14px, 2.2vw, 20px);
+  line-height: 1.6;
+  min-height: 4.8em;
+}
+.lore-cursor {
+  color: #00f0ff;
+  animation: blink 0.9s steps(1) infinite;
+}
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+.lore-hint {
+  margin-top: 12px;
+  font-size: 11px;
+  letter-spacing: 3px;
+  color: #00f0ff;
+}
+.lore-skip {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  padding: 6px 16px;
+  font-size: 12px;
+  letter-spacing: 3px;
+  color: #e8f6ff;
+  background: transparent;
+  border: 1px solid rgba(232, 246, 255, 0.4);
+  cursor: pointer;
+}
