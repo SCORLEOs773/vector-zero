@@ -353,10 +353,15 @@ export default function Bot({ id, index, home }: Props) {
       seen.current = 0;
       wpT.current -= dt;
       const wd = Math.hypot(wp.current[0] - p.x, wp.current[1] - p.z);
-      if (st.mode === "spike") wp.current = waypointNear(homeRef.current);
-      else if (st.mode === "hotzone" && st.site && Math.random() < 0.6)
-        wp.current = waypointNear([st.site.x, 0, st.site.z], 10);
-      else wp.current = randomWaypoint();
+      if (wd < 1.2 || wpT.current <= 0) {
+        if (st.mode === "spike") wp.current = waypointNear(homeRef.current);
+        else if (st.mode === "hotzone" && st.site && Math.random() < 0.6)
+          wp.current = waypointNear([st.site.x, 0, st.site.z], 10);
+        else wp.current = randomWaypoint();
+        wpT.current = 8;
+      } else {
+        goTo(wp.current[0], wp.current[1], WALK);
+      }
     }
 
     flashT.current = Math.max(0, flashT.current - dt);
