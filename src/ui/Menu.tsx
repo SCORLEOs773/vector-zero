@@ -252,7 +252,7 @@ export default function Menu() {
           }}
         >
           {touch
-            ? "LEFT THUMB: LOOK · RIGHT STICK: MOVE · FIRE BUTTON: SHOOT (DOUBLE-TAP TO DASH) · PLANT BUTTON APPEARS IN THE TARGET ZONE"
+            ? "LEFT THUMB: MOVE · RIGHT THUMB: LOOK · FIRE: SHOOT (DRAG WHILE HOLDING TO AIM) · DASH / JUMP / AIM / RLD BUTTONS · PLANT APPEARS IN THE TARGET ZONE"
             : "WASD MOVE · SPACE JUMP · SHIFT DASH · MOUSE1 SHOOT · MOUSE2 AIM · R RELOAD · E PLANT · ESC PAUSE"}
         </div>
       </div>

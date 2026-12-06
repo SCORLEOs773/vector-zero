@@ -278,3 +278,14 @@ body {
   border: 1px solid rgba(232, 246, 255, 0.4);
   cursor: pointer;
 }
+
+@media (pointer: coarse) {
+  .hud-health {
+    bottom: auto !important;
+    top: 60px !important;
+    left: 14px !important;
+  }
+  .hud-health > div:nth-child(2) {
+    font-size: 30px !important;
+  }
+}

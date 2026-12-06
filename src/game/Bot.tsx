@@ -12,6 +12,7 @@ import {
   isEngaged,
   findPath,
   nearBlock,
+  pickBotSpawn,
 } from "./shared";
 import { isPlaying } from "./play";
 import { playEnemyShot } from "../audio/audio";
@@ -25,12 +26,13 @@ const CONE = 0.45;
 const KEEP_DIST = 10;
 const LOSE_TIME = 3.5;
 const FIRST_SHOT_DELAY = 0.3;
+const SPAWN_GRACE = 1.4; // a freshly spawned bot can't shoot for this long
 const BOT_EYE = 1.6;
 const PLAYER_EYE = 0.7;
 const LIMIT = 48.4;
 const SEPARATION = 1.4;
 
-type Props = { id: string; home: [number, number, number] };
+type Props = { id: string; index: number; home: [number, number, number] };
 
 function randomWaypoint(): [number, number] {
   for (let i = 0; i < 12; i++) {
@@ -50,7 +52,7 @@ function waypointNear(home: [number, number, number]): [number, number] {
   return [home[0], home[2]];
 }
 
-export default function Bot({ id, home }: Props) {
+export default function Bot({ id, index, home }: Props) {
   const hp = useGame((s) => s.targetHp[id] ?? TARGET_HP);
   const alive = hp > 0;
   const glow = 0.25 + 0.75 * (hp / TARGET_HP);
@@ -58,7 +60,12 @@ export default function Bot({ id, home }: Props) {
   const group = useRef<Group>(null);
   const flash = useRef<Mesh>(null);
   const walk = useRef(0);
+  const homeRef = useRef<[number, number, number]>(home);
   const wasDead = useRef(false);
+  const deadT = useRef(0);
+  const waitMul = useRef(1);
+  const spawnAnim = useRef(1);
+  const graceT = useRef(0);
   const lastHp = useRef(TARGET_HP);
   const alert = useRef(0);
   const notice = useRef(0);
@@ -97,24 +104,74 @@ export default function Bot({ id, home }: Props) {
     const p = g.position;
     const chase = CHASE * D.speed;
 
-    if (curHp <= 0) {
-      wasDead.current = true;
+    // Put this bot at a new spot with a clean slate
+    const respawnAt = (x: number, z: number) => {
+      p.set(x, 0, z);
+      homeRef.current = [x, 0, z];
+      wp.current = [x, z];
       releaseEngage(id);
-      botPositions.delete(id);
-      return;
-    }
-    if (wasDead.current) {
-      // Deathmatch respawn
-      wasDead.current = false;
-      p.set(home[0], 0, home[2]);
       lastHp.current = TARGET_HP;
       alert.current = 0;
       notice.current = 0;
       lostT.current = 0;
       seen.current = 0;
+      cooldown.current = 1;
+      graceT.current = SPAWN_GRACE;
       hasLast.current = false;
       path.current = [];
+      walk.current = 0;
+      spawnAnim.current = 0.05;
+      wasDead.current = false;
+      deadT.current = 0;
+      waitMul.current = 0.7 + Math.random() * 0.6;
+    };
+
+    if (curHp <= 0) {
+      if (!wasDead.current) {
+        wasDead.current = true;
+        deadT.current = 0;
+        waitMul.current = 0.7 + Math.random() * 0.6;
+      }
+      releaseEngage(id);
+      botPositions.delete(id);
+
+      // Spike Rush: dead defenders come back at a fresh random spot.
+      // Before the plant only the starting defenders return, slowly.
+      // After the plant every slot opens, they return fast and spawn around the spike.
+      if (st.mode === "spike") {
+        const planted = st.phase === "planted";
+        const eligible = planted || (st.phase === "live" && index < D.bots);
+        if (!eligible) {
+          deadT.current = 0;
+          return;
+        }
+        deadT.current += dt;
+        const base = planted ? D.respawnPost : D.respawnPre;
+        const stagger = planted && index >= D.bots ? (index - D.bots) * 0.4 : 0;
+        if (deadT.current >= base * waitMul.current + stagger) {
+          const [x, z] = pickBotSpawn(
+            planted ? st.site : null,
+            planted ? 14 : 26,
+          );
+          respawnAt(x, z);
+          st.reviveBot(id);
+        }
+      }
+      return;
     }
+
+    // Deathmatch respawn (the store already restored HP): pick a fresh random spot
+    if (wasDead.current) {
+      const [x, z] = pickBotSpawn(null, 24);
+      respawnAt(x, z);
+    }
+
+    // "Materialize" animation
+    if (spawnAnim.current < 1) {
+      spawnAnim.current = Math.min(1, spawnAnim.current + dt * 2.5);
+      g.scale.setScalar(spawnAnim.current);
+    }
+    graceT.current = Math.max(0, graceT.current - dt);
 
     botPositions.set(id, p);
     walk.current = 0;
@@ -189,7 +246,11 @@ export default function Bot({ id, home }: Props) {
     const shoot = (accMul: number) => {
       seen.current += dt;
       cooldown.current -= dt;
-      if (seen.current >= FIRST_SHOT_DELAY && cooldown.current <= 0) {
+      if (
+        graceT.current <= 0 &&
+        seen.current >= FIRST_SHOT_DELAY &&
+        cooldown.current <= 0
+      ) {
         cooldown.current = D.fireEvery * (0.8 + Math.random() * 0.4);
         flashT.current = 0.06;
         playEnemyShot(dist);
@@ -278,7 +339,9 @@ export default function Bot({ id, home }: Props) {
       const wd = Math.hypot(wp.current[0] - p.x, wp.current[1] - p.z);
       if (wd < 1.2 || wpT.current <= 0) {
         wp.current =
-          st.mode === "spike" ? waypointNear(home) : randomWaypoint();
+          st.mode === "spike"
+            ? waypointNear(homeRef.current)
+            : randomWaypoint();
         wpT.current = 8;
       } else {
         goTo(wp.current[0], wp.current[1], WALK);

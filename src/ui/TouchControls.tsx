@@ -1,12 +1,22 @@
 import { useEffect, useRef, useState } from "react";
-import type { CSSProperties, PointerEvent as RPE } from "react";
+import type { CSSProperties } from "react";
 import { useSettings } from "../game/settings";
 import { useGame } from "../game/store";
 import { input } from "../game/shared";
 import { touch, stopPlaying, isTouchDevice } from "../game/play";
 
-const STICK_R = 52;
-const LOOK_SENS = 0.0042;
+const STICK_R = 56;
+const DEADZONE = 0.12;
+const LOOK_SENS = 0.0048;
+
+function look(dx: number, dy: number) {
+  const sens = useSettings.getState().sensitivity * (input.ads ? 0.7 : 1);
+  touch.yaw -= dx * LOOK_SENS * sens;
+  touch.pitch = Math.max(
+    -1.45,
+    Math.min(1.45, touch.pitch - dy * LOOK_SENS * sens),
+  );
+}
 
 const base: CSSProperties = {
   position: "fixed",
@@ -21,10 +31,6 @@ const base: CSSProperties = {
   fontWeight: 700,
   fontSize: 11,
   letterSpacing: 1,
-  color: "#e8f6ff",
-  background: "rgba(10,14,26,0.45)",
-  border: "2px solid rgba(0,240,255,0.55)",
-  boxShadow: "0 0 12px rgba(0,240,255,0.25)",
 };
 
 type BtnProps = {
@@ -35,6 +41,7 @@ type BtnProps = {
   on?: boolean;
   onDown: () => void;
   onUp?: () => void;
+  onMove?: (dx: number, dy: number) => void; // lets a held button also steer the camera
 };
 
 function Btn({
@@ -45,23 +52,39 @@ function Btn({
   on,
   onDown,
   onUp,
+  onMove,
 }: BtnProps) {
+  const last = useRef<{ x: number; y: number } | null>(null);
   return (
     <div
       onPointerDown={(e) => {
         e.preventDefault();
         e.currentTarget.setPointerCapture(e.pointerId);
+        last.current = { x: e.clientX, y: e.clientY };
         onDown();
       }}
-      onPointerUp={() => onUp?.()}
-      onPointerCancel={() => onUp?.()}
+      onPointerMove={(e) => {
+        const l = last.current;
+        if (!l || !onMove) return;
+        onMove(e.clientX - l.x, e.clientY - l.y);
+        l.x = e.clientX;
+        l.y = e.clientY;
+      }}
+      onPointerUp={() => {
+        last.current = null;
+        onUp?.();
+      }}
+      onPointerCancel={() => {
+        last.current = null;
+        onUp?.();
+      }}
       onContextMenu={(e) => e.preventDefault()}
       style={{
         ...base,
         ...pos,
         width: size,
         height: size,
-        borderColor: color,
+        border: `2px solid ${color}`,
         color: on ? "#0a0e1a" : color,
         background: on ? color : "rgba(10,14,26,0.45)",
         boxShadow: `0 0 12px ${color}55`,
@@ -72,70 +95,119 @@ function Btn({
   );
 }
 
-// Right thumb: movement joystick
-function Stick() {
+// Left thumb: a floating joystick that appears wherever you touch the left side
+function MoveZone() {
+  const baseEl = useRef<HTMLDivElement>(null);
   const knob = useRef<HTMLDivElement>(null);
-  const id = useRef<number | null>(null);
-  const origin = useRef({ x: 0, y: 0 });
+  const cur = useRef<{ id: number; ox: number; oy: number } | null>(null);
 
-  const update = (e: RPE) => {
-    let dx = e.clientX - origin.current.x;
-    let dy = e.clientY - origin.current.y;
+  const reset = () => {
+    cur.current = null;
+    touch.moveX = 0;
+    touch.moveY = 0;
+    const b = baseEl.current;
+    if (b) {
+      b.style.left = "48px";
+      b.style.top = "auto";
+      b.style.bottom = "34px";
+      b.style.opacity = "0.55";
+    }
+    if (knob.current) knob.current.style.transform = "translate(0px, 0px)";
+  };
+
+  const update = (x: number, y: number) => {
+    const c = cur.current;
+    if (!c) return;
+    let dx = x - c.ox;
+    let dy = y - c.oy;
     const len = Math.hypot(dx, dy);
     if (len > STICK_R) {
       dx = (dx / len) * STICK_R;
       dy = (dy / len) * STICK_R;
     }
-    touch.moveX = dx / STICK_R;
-    touch.moveY = dy / STICK_R;
+    const mag = Math.min(1, len / STICK_R);
+    if (mag < DEADZONE) {
+      touch.moveX = 0;
+      touch.moveY = 0;
+    } else {
+      const k = (mag - DEADZONE) / (1 - DEADZONE) / mag;
+      touch.moveX = (dx / STICK_R) * k * (len > STICK_R ? 1 : 1);
+      touch.moveY = (dy / STICK_R) * k;
+    }
     if (knob.current)
       knob.current.style.transform = `translate(${dx}px, ${dy}px)`;
-  };
-
-  const release = () => {
-    id.current = null;
-    touch.moveX = 0;
-    touch.moveY = 0;
-    if (knob.current) knob.current.style.transform = "translate(0px, 0px)";
   };
 
   return (
     <div
       onPointerDown={(e) => {
+        if (cur.current) return;
         e.preventDefault();
-        id.current = e.pointerId;
         e.currentTarget.setPointerCapture(e.pointerId);
-        const r = e.currentTarget.getBoundingClientRect();
-        origin.current = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-        update(e);
+        cur.current = { id: e.pointerId, ox: e.clientX, oy: e.clientY };
+        const b = baseEl.current;
+        if (b) {
+          b.style.left = `${e.clientX - 65}px`;
+          b.style.top = `${e.clientY - 65}px`;
+          b.style.bottom = "auto";
+          b.style.opacity = "1";
+        }
       }}
       onPointerMove={(e) => {
-        if (e.pointerId === id.current) update(e);
+        if (cur.current && e.pointerId === cur.current.id)
+          update(e.clientX, e.clientY);
       }}
-      onPointerUp={release}
-      onPointerCancel={release}
+      onPointerUp={reset}
+      onPointerCancel={reset}
       onContextMenu={(e) => e.preventDefault()}
-      style={{ ...base, right: 22, bottom: 20, width: 140, height: 140 }}
+      style={{
+        position: "fixed",
+        left: 0,
+        top: 0,
+        width: "45%",
+        height: "100%",
+        zIndex: 5,
+        touchAction: "none",
+      }}
     >
       <div
-        ref={knob}
+        ref={baseEl}
         style={{
-          width: 58,
-          height: 58,
+          position: "fixed",
+          left: 48,
+          bottom: 34,
+          width: 130,
+          height: 130,
           borderRadius: "50%",
-          background: "rgba(0,240,255,0.35)",
-          border: "2px solid #00f0ff",
-          boxShadow: "0 0 14px #00f0ff",
+          border: "2px solid rgba(0,240,255,0.6)",
+          background: "rgba(10,14,26,0.35)",
+          boxShadow: "0 0 14px rgba(0,240,255,0.25)",
+          opacity: 0.55,
+          pointerEvents: "none",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
         }}
-      />
+      >
+        <div
+          ref={knob}
+          style={{
+            width: 54,
+            height: 54,
+            borderRadius: "50%",
+            background: "rgba(0,240,255,0.35)",
+            border: "2px solid #00f0ff",
+            boxShadow: "0 0 14px #00f0ff",
+          }}
+        />
+      </div>
     </div>
   );
 }
 
-// Left thumb: camera look (drag anywhere on the left side)
+// Right thumb: drag anywhere on the right side to look around
 function LookZone() {
   const cur = useRef<{ id: number; x: number; y: number } | null>(null);
-
   return (
     <div
       onPointerDown={(e) => {
@@ -146,12 +218,7 @@ function LookZone() {
       onPointerMove={(e) => {
         const c = cur.current;
         if (!c || e.pointerId !== c.id) return;
-        const sens = useSettings.getState().sensitivity;
-        touch.yaw -= (e.clientX - c.x) * LOOK_SENS * sens;
-        touch.pitch = Math.max(
-          -1.45,
-          Math.min(1.45, touch.pitch - (e.clientY - c.y) * LOOK_SENS * sens),
-        );
+        look(e.clientX - c.x, e.clientY - c.y);
         c.x = e.clientX;
         c.y = e.clientY;
       }}
@@ -160,7 +227,7 @@ function LookZone() {
       onContextMenu={(e) => e.preventDefault()}
       style={{
         position: "fixed",
-        left: 0,
+        left: "45%",
         top: 0,
         width: "55%",
         height: "100%",
@@ -178,7 +245,6 @@ export default function TouchControls() {
   const inSite = useGame((s) => s.inSite);
   const [touchDevice] = useState(isTouchDevice);
   const [ads, setAds] = useState(false);
-  const lastTap = useRef(0);
 
   // Release everything whenever we leave play
   useEffect(() => {
@@ -194,44 +260,47 @@ export default function TouchControls() {
 
   return (
     <>
+      <MoveZone />
       <LookZone />
-      <Stick />
 
-      {/* Fire, above the right thumb. Double-tap to dash. */}
+      {/* FIRE: big button under the right thumb. Drag while holding it to aim and shoot together. */}
       <Btn
         label="FIRE"
-        size={78}
+        size={88}
         color="#ff2fd6"
-        pos={{ right: 40, bottom: 172 }}
-        onDown={() => {
-          const n = performance.now();
-          if (n - lastTap.current < 300) touch.dash = true;
-          lastTap.current = n;
-          touch.fire = true;
-        }}
+        pos={{ right: 26, bottom: 28 }}
+        onDown={() => (touch.fire = true)}
         onUp={() => (touch.fire = false)}
-      />
-      <Btn
-        label="JUMP"
-        size={54}
-        pos={{ right: 134, bottom: 196 }}
-        onDown={() => (touch.jump = true)}
-        onUp={() => (touch.jump = false)}
+        onMove={look}
       />
       <Btn
         label="AIM"
         size={54}
         on={ads}
-        pos={{ right: 176, bottom: 126 }}
+        pos={{ right: 126, bottom: 34 }}
         onDown={() => {
           input.ads = !input.ads;
           setAds(input.ads);
         }}
       />
       <Btn
-        label="RELOAD"
+        label="DASH"
         size={54}
-        pos={{ left: 24, bottom: 128 }}
+        color="#7a5cff"
+        pos={{ right: 122, bottom: 100 }}
+        onDown={() => (touch.dash = true)}
+      />
+      <Btn
+        label="JUMP"
+        size={54}
+        pos={{ right: 36, bottom: 130 }}
+        onDown={() => (touch.jump = true)}
+        onUp={() => (touch.jump = false)}
+      />
+      <Btn
+        label="RLD"
+        size={46}
+        pos={{ right: 112, bottom: 166 }}
         onDown={() => useGame.getState().reload()}
       />
 

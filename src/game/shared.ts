@@ -311,3 +311,59 @@ export function releaseEngage(id: string) {
 export function isEngaged(id: string) {
   return engaged.has(id);
 }
+
+/* ---------- Fair random bot spawns ---------- */
+
+// Picks a random spot for a (re)spawning bot.
+// - near: spawn in a ring around this point (used for the spike), otherwise anywhere on the map
+// - minDist: stay at least this far from the player
+// Prefers spots the player can't see, so a bot never pops into existence in your face.
+export function pickBotSpawn(
+  near: { x: number; z: number } | null,
+  minDist: number,
+): [number, number] {
+  const ex = playerPos.x;
+  const ey = playerPos.y + 0.7;
+  const ez = playerPos.z;
+  let best: [number, number] = [0, -30];
+  let bestScore = -Infinity;
+
+  for (let i = 0; i < 80; i++) {
+    let x: number;
+    let z: number;
+    if (near) {
+      const a = Math.random() * Math.PI * 2;
+      const r = 8 + Math.random() * 14;
+      x = near.x + Math.cos(a) * r;
+      z = near.z + Math.sin(a) * r;
+    } else {
+      x = (Math.random() - 0.5) * 88;
+      z = (Math.random() - 0.5) * 88;
+    }
+    x = Math.max(-46, Math.min(46, x));
+    z = Math.max(-46, Math.min(46, z));
+
+    if (nearBlock(x, z, 1.5)) continue;
+
+    let crowded = false;
+    for (const [, o] of botPositions) {
+      if (Math.hypot(x - o.x, z - o.z) < 3) {
+        crowded = true;
+        break;
+      }
+    }
+    if (crowded) continue;
+
+    const d = Math.hypot(x - ex, z - ez);
+    const visible = hasLineOfSight(ex, ey, ez, x, 1.6, z);
+    if (d >= minDist && !visible) return [x, z]; // ideal: far enough and out of sight
+
+    // otherwise remember the best fallback: hidden is better than visible, then farther is better
+    const score = (visible ? 0 : 100) + Math.min(d, 60);
+    if (score > bestScore) {
+      bestScore = score;
+      best = [x, z];
+    }
+  }
+  return best;
+}

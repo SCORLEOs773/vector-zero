@@ -47,7 +47,7 @@ function DashBar() {
           color: ready ? "#00f0ff" : "#e8f6ff",
         }}
       >
-        {isTouchDevice() ? "DASH · DOUBLE-TAP FIRE" : "DASH · SHIFT"}
+        {isTouchDevice() ? "DASH · DASH BUTTON" : "DASH · SHIFT"}
       </div>
       <div
         style={{
@@ -238,7 +238,9 @@ export default function Hud() {
             <br />
             PLANT THE SPIKE BEFORE TIME RUNS OUT
             <br />
-            THEN HOLD IT UNTIL THE SECTOR RESETS
+            THEN HOLD IT UNTIL IT DETONATES
+            <br />
+            SENTINELS KEEP RESPAWNING. KILLING THEM WON&apos;T CLEAR THE SECTOR
           </div>
         </div>
       )}
@@ -354,6 +356,7 @@ export default function Hud() {
 
       {/* Health */}
       <div
+        className="hud-health"
         style={{
           position: "fixed",
           bottom: 24,
@@ -455,7 +458,7 @@ export default function Hud() {
               opacity: 0.7,
             }}
           >
-            {spike ? "WAITING FOR THE SECTOR TO END" : "REINITIALIZING..."}
+            REINITIALIZING...
           </div>
         </div>
       )}

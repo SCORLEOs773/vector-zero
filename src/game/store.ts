@@ -41,7 +41,10 @@ export const SECTORS = [
 export const levelOf = (atkWins: number) => Math.min(LEVELS, atkWins + 1);
 
 export type Difficulty = {
-  bots: number;
+  bots: number; // defenders at the start of the sector
+  extra: number; // additional reinforcement slots that open up after the plant
+  respawnPre: number; // seconds before a dead defender comes back (before the plant)
+  respawnPost: number; // same, after the plant
   damage: number;
   fireEvery: number;
   notice: number;
@@ -58,7 +61,10 @@ export type Difficulty = {
 export function difficultyFor(level: number): Difficulty {
   const t = (Math.min(Math.max(level, 1), LEVELS) - 1) / (LEVELS - 1);
   return {
-    bots: Math.round(3 + t * 5), // 3 -> 8
+    bots: Math.round(3 + t * 4), // 3 -> 7
+    extra: Math.round(2 + t * 3), // 2 -> 5
+    respawnPre: 16 - t * 8, // 16s -> 8s
+    respawnPost: 6 - t * 3.5, // 6s -> 2.5s
     damage: Math.round(6 + t * 6), // 6 -> 12
     fireEvery: 1.1 - t * 0.45,
     notice: 0.7 - t * 0.35,
@@ -70,6 +76,17 @@ export function difficultyFor(level: number): Difficulty {
     fuseS: Math.round(40 - t * 10), // 40s -> 30s
     defuseS: 6 - t * 2, // 6s -> 4s
   };
+}
+
+export const slotsTotal = (d: Difficulty) => d.bots + d.extra;
+
+// Reinforcement slots start out dead; they open up once the spike is planted
+function initialHp(mode: Mode, d: Difficulty): Record<string, number> {
+  const hp: Record<string, number> = {};
+  if (mode === "spike") {
+    for (let i = d.bots; i < slotsTotal(d); i++) hp[`b${i}`] = 0;
+  }
+  return hp;
 }
 
 type FrozenCheck = { mode: Mode; phase: Phase };
@@ -114,6 +131,7 @@ type GameState = {
   reload: () => void;
   damageTarget: (id: string, dmg: number, head?: boolean) => void;
   damagePlayer: (dmg: number) => void;
+  reviveBot: (id: string) => void;
   setTimeLeft: (n: number) => void;
   endMatch: () => void;
   resetMatch: () => void;
@@ -128,6 +146,7 @@ type GameState = {
 };
 
 function freshState(mode: Mode, matchId: number, respawnCount: number) {
+  const diff = difficultyFor(mode === "spike" ? 1 : 3);
   return {
     mode,
     phase: (mode === "spike" ? "freeze" : "live") as Phase,
@@ -141,7 +160,7 @@ function freshState(mode: Mode, matchId: number, respawnCount: number) {
     headshots: 0,
     hitAt: 0,
     hitWasKill: false,
-    targetHp: {} as Record<string, number>,
+    targetHp: initialHp(mode, diff),
     playerHp: PLAYER_HP,
     dead: false,
     lastHitAt: 0,
@@ -156,7 +175,7 @@ function freshState(mode: Mode, matchId: number, respawnCount: number) {
     roundWinner: null as Side | null,
     roundReason: "",
     site: mode === "spike" ? pickSite() : null,
-    diff: difficultyFor(mode === "spike" ? 1 : 3),
+    diff,
     plantProgress: 0,
     defuseProgress: 0,
     inSite: false,
@@ -212,6 +231,8 @@ export const useGame = create<GameState>((set, get) => ({
     if (!killed) return;
     const s = get();
 
+    // Spike Rush: killing defenders never ends the sector. They respawn
+    // (the Bot component handles that). Only the spike detonating clears it.
     if (s.mode === "deathmatch") {
       if (s.kills >= KILL_TARGET) {
         get().endMatch();
@@ -223,15 +244,12 @@ export const useGame = create<GameState>((set, get) => ({
           set((st) => ({ targetHp: { ...st.targetHp, [id]: TARGET_HP } }));
         }
       }, RESPAWN_MS);
-    } else {
-      // Spike Rush: no respawns. All defenders dead = you win the sector.
-      let allDead = true;
-      for (let i = 0; i < s.diff.bots; i++) {
-        if ((s.targetHp[`b${i}`] ?? TARGET_HP) > 0) allDead = false;
-      }
-      if (allDead) get().endRound("attackers", "ALL SENTINELS ELIMINATED");
     }
   },
+
+  // Called by a Bot when it respawns in Spike Rush
+  reviveBot: (id) =>
+    set((s) => ({ targetHp: { ...s.targetHp, [id]: TARGET_HP } })),
 
   damagePlayer: (dmg) => {
     const s = get();
@@ -250,10 +268,12 @@ export const useGame = create<GameState>((set, get) => ({
     });
     playDeath();
 
-    if (s.mode === "deathmatch") {
+    const respawn = (delay: number) => {
       const matchAtDeath = s.matchId;
       setTimeout(() => {
-        if (get().matchId !== matchAtDeath || get().matchOver) return;
+        const n = get();
+        if (n.matchId !== matchAtDeath || n.matchOver || n.phase === "roundEnd")
+          return;
         set((st) => ({
           playerHp: PLAYER_HP,
           dead: false,
@@ -261,10 +281,13 @@ export const useGame = create<GameState>((set, get) => ({
           reloading: false,
           respawnCount: st.respawnCount + 1,
         }));
-      }, PLAYER_RESPAWN_MS);
-    } else if (s.phase !== "planted") {
-      get().endRound("defenders", "OPERATIVE ELIMINATED");
-    }
+      }, delay);
+    };
+
+    if (s.mode === "deathmatch") respawn(PLAYER_RESPAWN_MS);
+    else if (s.phase === "planted")
+      respawn(5000); // the spike is down, so the fight goes on
+    else get().endRound("defenders", "OPERATIVE ELIMINATED");
   },
 
   setTimeLeft: (n) => set({ timeLeft: Math.max(0, n) }),
@@ -284,26 +307,29 @@ export const useGame = create<GameState>((set, get) => ({
   /* ---------- Spike Rush ---------- */
 
   startRound: () =>
-    set((s) => ({
-      phase: "freeze" as Phase,
-      timeLeft: FREEZE_S,
-      roundWinner: null,
-      roundReason: "",
-      plantProgress: 0,
-      defuseProgress: 0,
-      inSite: false,
-      targetHp: {},
-      playerHp: PLAYER_HP,
-      dead: false,
-      ammo: MAG_SIZE,
-      reloading: false,
-      dashReadyAt: 0,
-      roundNumber: s.roundNumber + 1,
-      diff: difficultyFor(levelOf(s.atkWins)),
-      site: pickSite(), // a new random zone every attempt
-      matchId: s.matchId + 1,
-      respawnCount: s.respawnCount + 1,
-    })),
+    set((s) => {
+      const diff = difficultyFor(levelOf(s.atkWins));
+      return {
+        phase: "freeze" as Phase,
+        timeLeft: FREEZE_S,
+        roundWinner: null,
+        roundReason: "",
+        plantProgress: 0,
+        defuseProgress: 0,
+        inSite: false,
+        targetHp: initialHp("spike", diff),
+        playerHp: PLAYER_HP,
+        dead: false,
+        ammo: MAG_SIZE,
+        reloading: false,
+        dashReadyAt: 0,
+        roundNumber: s.roundNumber + 1,
+        diff,
+        site: pickSite(), // a new random zone every attempt
+        matchId: s.matchId + 1,
+        respawnCount: s.respawnCount + 1,
+      };
+    }),
 
   endRound: (winner, reason) => {
     const s = get();
