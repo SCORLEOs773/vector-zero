@@ -1,4 +1,4 @@
-import { useGame, KILL_TARGET, LEVELS } from "../game/store";
+import { useGame, KILL_TARGET, LEVELS, ZONE_TARGET } from "../game/store";
 import { initAudio } from "../audio/audio";
 import { startPlaying } from "../game/play";
 
@@ -32,17 +32,31 @@ export default function Results() {
   const hits = useGame((s) => s.hits);
   const headshots = useGame((s) => s.headshots);
   const atkWins = useGame((s) => s.atkWins);
+  const zoneScore = useGame((s) => s.zoneScore);
 
   if (!matchOver) return null;
 
   const spike = mode === "spike";
-  const won = spike ? atkWins >= LEVELS : kills >= KILL_TARGET;
-  const title = won ? "VICTORY" : spike ? "GRID COLLAPSED" : "TIME UP";
+  const hz = mode === "hotzone";
+  const won = spike
+    ? atkWins >= LEVELS
+    : hz
+      ? zoneScore >= ZONE_TARGET
+      : kills >= KILL_TARGET;
+  const title = won
+    ? hz
+      ? "ZONE SECURED"
+      : "VICTORY"
+    : spike
+      ? "GRID COLLAPSED"
+      : "TIME UP";
   const sub = spike
     ? won
       ? "ZERO POINT REACHED · THE SIMULATION REBOOTS"
       : `SECTORS CLEARED ${atkWins}/${LEVELS} · THE GRID FALLS BACK TO (0, 0, 0)`
-    : "SIMULATION CYCLE COMPLETE";
+    : hz
+      ? `ZONE CONTROL ${zoneScore}/${ZONE_TARGET}`
+      : "SIMULATION CYCLE COMPLETE";
   const accuracy = shots > 0 ? Math.round((hits / shots) * 100) : 0;
   const kd = deaths === 0 ? kills.toFixed(2) : (kills / deaths).toFixed(2);
 
@@ -109,6 +123,7 @@ export default function Results() {
         <Stat label="K/D" value={kd} />
         <Stat label="ACCURACY" value={`${accuracy}%`} />
         <Stat label="HEADSHOTS" value={headshots} />
+        {hz && <Stat label="ZONE" value={`${zoneScore}/${ZONE_TARGET}`} />}
       </div>
 
       <button

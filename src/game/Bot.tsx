@@ -43,10 +43,19 @@ function randomWaypoint(): [number, number] {
   return [0, 10];
 }
 
-function waypointNear(home: [number, number, number]): [number, number] {
+function waypointNear(
+  home: [number, number, number],
+  spread = 16,
+): [number, number] {
   for (let i = 0; i < 12; i++) {
-    const x = Math.max(-46, Math.min(46, home[0] + (Math.random() - 0.5) * 16));
-    const z = Math.max(-46, Math.min(46, home[2] + (Math.random() - 0.5) * 16));
+    const x = Math.max(
+      -46,
+      Math.min(46, home[0] + (Math.random() - 0.5) * spread),
+    );
+    const z = Math.max(
+      -46,
+      Math.min(46, home[2] + (Math.random() - 0.5) * spread),
+    );
     if (!nearBlock(x, z, 1.5)) return [x, z];
   }
   return [home[0], home[2]];
@@ -65,7 +74,8 @@ export default function Bot({ id, index, home }: Props) {
   const deadT = useRef(0);
   const waitMul = useRef(1);
   const spawnAnim = useRef(1);
-  const graceT = useRef(0);
+  const graceT = useRef(2.5);
+  const lastZoneN = useRef(0);
   const lastHp = useRef(TARGET_HP);
   const alert = useRef(0);
   const notice = useRef(0);
@@ -147,7 +157,7 @@ export default function Bot({ id, index, home }: Props) {
         }
         deadT.current += dt;
         const base = planted ? D.respawnPost : D.respawnPre;
-        const stagger = planted && index >= D.bots ? (index - D.bots) * 0.4 : 0;
+        const stagger = planted && index >= D.bots ? (index - D.bots) * 1 : 0;
         if (deadT.current >= base * waitMul.current + stagger) {
           const [x, z] = pickBotSpawn(
             planted ? st.site : null,
@@ -175,6 +185,12 @@ export default function Bot({ id, index, home }: Props) {
 
     botPositions.set(id, p);
     walk.current = 0;
+
+    // Hot Zones: when the zone relocates, idle bots pick a new patrol point right away
+    if (st.mode === "hotzone" && st.zoneN !== lastZoneN.current) {
+      lastZoneN.current = st.zoneN;
+      wpT.current = 0;
+    }
 
     // Prep phase and round-over: bots hold still
     if (
@@ -337,15 +353,10 @@ export default function Bot({ id, index, home }: Props) {
       seen.current = 0;
       wpT.current -= dt;
       const wd = Math.hypot(wp.current[0] - p.x, wp.current[1] - p.z);
-      if (wd < 1.2 || wpT.current <= 0) {
-        wp.current =
-          st.mode === "spike"
-            ? waypointNear(homeRef.current)
-            : randomWaypoint();
-        wpT.current = 8;
-      } else {
-        goTo(wp.current[0], wp.current[1], WALK);
-      }
+      if (st.mode === "spike") wp.current = waypointNear(homeRef.current);
+      else if (st.mode === "hotzone" && st.site && Math.random() < 0.6)
+        wp.current = waypointNear([st.site.x, 0, st.site.z], 10);
+      else wp.current = randomWaypoint();
     }
 
     flashT.current = Math.max(0, flashT.current - dt);

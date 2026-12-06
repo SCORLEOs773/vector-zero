@@ -9,6 +9,7 @@ import TouchControls from "./ui/TouchControls";
 import { useSettings } from "./game/settings";
 import { play, stopPlaying } from "./game/play";
 import { setVolumes } from "./audio/audio";
+import BoomOverlay from "./ui/BoomOverlay";
 
 export default function App() {
   const { master, sfx, music, locked } = useSettings();
@@ -40,6 +41,7 @@ export default function App() {
       <Game />
       <Crosshair />
       <Hud />
+      <BoomOverlay />
       <TouchControls />
       <Menu />
       <Results />

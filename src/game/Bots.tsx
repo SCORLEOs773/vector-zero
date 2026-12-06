@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from "react";
 import Bot from "./Bot";
-import { useGame, slotsTotal } from "./store";
+import { useGame, slotsTotal, HZ_BOTS } from "./store";
 import { homesAround, pickSite, setMaxEngaged } from "./shared";
 
 const DM_HOMES: [number, number, number][] = [
@@ -20,20 +20,29 @@ export default function Bots() {
   const matchId = useGame((s) => s.matchId);
   const diff = useGame((s) => s.diff);
 
-  // Spike Rush: about 60% of the starting defenders guard the node, the rest are
-  // spread randomly. The extra slots start empty and fill up after the plant.
+  // The hot zone moves around, so its bots must NOT be re-placed every time it does
+  const siteKey = mode === "spike" ? site : null;
+
   const homes = useMemo(() => {
-    if (mode === "spike" && site) {
+    if (mode === "spike" && siteKey) {
+      // About 60% of the starting defenders guard the node, the rest are spread randomly.
+      // The extra slots start empty and fill up after the plant.
       const guard = Math.ceil(diff.bots * 0.6);
-      const guards = homesAround(site, guard);
+      const guards = homesAround(siteKey, guard);
       const roamers = Array.from({ length: slotsTotal(diff) - guard }, () => {
         const r = pickSite();
         return [r.x, 0, r.z] as [number, number, number];
       });
       return [...guards, ...roamers];
     }
+    if (mode === "hotzone") {
+      return Array.from({ length: HZ_BOTS }, () => {
+        const r = pickSite();
+        return [r.x, 0, r.z] as [number, number, number];
+      });
+    }
     return DM_HOMES;
-  }, [mode, site, diff]);
+  }, [mode, siteKey, diff, matchId]);
 
   useEffect(() => {
     setMaxEngaged(diff.maxEngaged);

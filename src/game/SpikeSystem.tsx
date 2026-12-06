@@ -1,16 +1,15 @@
 import { useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
-import { Vector3 } from "three";
 import type { Mesh } from "three";
 import { useGame, PLANT_S } from "./store";
 import { playerPos, botPositions } from "./shared";
-import { isPlaying, touch, useNav } from "./play";
+import { isPlaying, touch, updateNav } from "./play";
 import { useKeys } from "./useKeys";
-import { playBeep, playBoom } from "../audio/audio";
+import { playBeep } from "../audio/audio";
 
 const SITE_RADIUS = 6.4;
 const DEFUSE_RADIUS = 2.5;
-const fwd = new Vector3();
+const REARM_S = 1.2; // pause before a new bot can start defusing after the defuser was killed
 
 export default function SpikeSystem() {
   const keys = useKeys();
@@ -21,9 +20,10 @@ export default function SpikeSystem() {
   const core = useRef<Mesh>(null);
   const plant = useRef(0);
   const defuse = useRef(0);
+  const defuser = useRef<string | null>(null); // the ONE bot that is currently defusing
+  const rearm = useRef(0);
   const beepT = useRef(0);
   const pulse = useRef(0);
-  const boomed = useRef(-1);
 
   useFrame((_, rawDt) => {
     const st = useGame.getState();
@@ -33,29 +33,10 @@ export default function SpikeSystem() {
     const sx = st.site.x;
     const sz = st.site.z;
 
-    // Detonation sound plays once, when the sector is won by the explosion
-    if (
-      st.phase === "roundEnd" &&
-      st.roundReason.startsWith("SPIKE DETONATED") &&
-      boomed.current !== st.matchId
-    ) {
-      boomed.current = st.matchId;
-      playBoom();
-    }
-
     // Arrow + distance to the target zone
-    const dist = Math.hypot(playerPos.x - sx, playerPos.z - sz);
-    camera.getWorldDirection(fwd);
-    let rel =
-      Math.atan2(sx - playerPos.x, sz - playerPos.z) - Math.atan2(fwd.x, fwd.z);
-    while (rel > Math.PI) rel -= Math.PI * 2;
-    while (rel < -Math.PI) rel += Math.PI * 2;
-    const ang = Math.round((-rel * 180) / Math.PI / 4) * 4;
-    const d = Math.round(dist);
-    const nav = useNav.getState();
-    if (nav.ang !== ang || nav.dist !== d) useNav.setState({ ang, dist: d });
+    updateNav(camera, sx, sz);
 
-    const here = dist < SITE_RADIUS;
+    const here = Math.hypot(playerPos.x - sx, playerPos.z - sz) < SITE_RADIUS;
     const hint = st.phase === "live" && !st.dead && here;
     if (hint !== st.inSite) st.setInSite(hint);
 
@@ -74,18 +55,45 @@ export default function SpikeSystem() {
     }
 
     if (st.phase === "planted") {
-      let defusing = false;
-      for (const [, b] of botPositions) {
-        if (Math.hypot(b.x - sx, b.z - sz) < DEFUSE_RADIUS) defusing = true;
+      // Keep the current defuser if it is still on the spike, otherwise pick the closest bot on it
+      const cur = defuser.current;
+      const curPos = cur ? botPositions.get(cur) : undefined;
+      let next: string | null = null;
+      if (
+        cur &&
+        curPos &&
+        Math.hypot(curPos.x - sx, curPos.z - sz) < DEFUSE_RADIUS
+      ) {
+        next = cur;
+      } else {
+        let best = DEFUSE_RADIUS;
+        for (const [id, b] of botPositions) {
+          const d = Math.hypot(b.x - sx, b.z - sz);
+          if (d < best) {
+            best = d;
+            next = id;
+          }
+        }
       }
-      if (defusing) defuse.current += dt / st.diff.defuseS;
-      else defuse.current = Math.max(0, defuse.current - dt * 0.5);
+
+      if (next !== cur) {
+        // The defuser was killed or walked off: ALL progress is lost
+        if (cur && defuse.current > 0.05)
+          useGame.setState({ defuseResetAt: performance.now() });
+        defuse.current = 0;
+        if (cur) rearm.current = REARM_S;
+      }
+      defuser.current = next;
+      rearm.current = Math.max(0, rearm.current - dt);
+
+      if (next && rearm.current <= 0) defuse.current += dt / st.diff.defuseS;
 
       const shown = Math.round(Math.min(1, defuse.current) * 50) / 50;
       if (shown !== st.defuseProgress) st.setDefuseProgress(shown);
 
       if (defuse.current >= 1) {
         defuse.current = 0;
+        defuser.current = null;
         st.endRound("defenders", "SPIKE DEFUSED BY SENTINELS");
         return;
       }
@@ -102,6 +110,8 @@ export default function SpikeSystem() {
         core.current.scale.setScalar(1 + 0.25 * Math.sin(pulse.current));
     } else {
       defuse.current = 0;
+      defuser.current = null;
+      rearm.current = 0;
       beepT.current = 0;
     }
   });

@@ -367,3 +367,22 @@ export function pickBotSpawn(
   }
   return best;
 }
+
+/* ---------- Hot Zones: pick a new zone location ---------- */
+
+export function pickZone(prev: { x: number; z: number } | null): {
+  x: number;
+  z: number;
+} {
+  for (const margin of [4, 2]) {
+    for (let i = 0; i < 300; i++) {
+      const x = (Math.random() - 0.5) * 76;
+      const z = (Math.random() - 0.5) * 76;
+      // Always move somewhere noticeably different from the last zone
+      if (prev && Math.hypot(x - prev.x, z - prev.z) < 24) continue;
+      if (nearBlock(x, z, margin)) continue;
+      return { x, z };
+    }
+  }
+  return { x: 0, z: -20 };
+}

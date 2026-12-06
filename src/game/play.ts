@@ -1,6 +1,8 @@
 import { create } from "zustand";
+import { Vector3 } from "three";
+import type { Camera } from "three";
 import { useSettings } from "./settings";
-import { input } from "./shared";
+import { input, playerPos } from "./shared";
 
 // Touch input state, written by TouchControls and read by Player / Weapon / SpikeSystem
 export const touch = {
@@ -72,4 +74,20 @@ export function stopPlaying() {
     useSettings.getState().set({ locked: false });
   }
   if (document.pointerLockElement) document.exitPointerLock();
+}
+
+// Updates the arrow + distance to a target point (node or hot zone)
+const navFwd = new Vector3();
+export function updateNav(camera: Camera, sx: number, sz: number) {
+  const dist = Math.hypot(playerPos.x - sx, playerPos.z - sz);
+  camera.getWorldDirection(navFwd);
+  let rel =
+    Math.atan2(sx - playerPos.x, sz - playerPos.z) -
+    Math.atan2(navFwd.x, navFwd.z);
+  while (rel > Math.PI) rel -= Math.PI * 2;
+  while (rel < -Math.PI) rel += Math.PI * 2;
+  const ang = Math.round((-rel * 180) / Math.PI / 4) * 4;
+  const d = Math.round(dist);
+  const nav = useNav.getState();
+  if (nav.ang !== ang || nav.dist !== d) useNav.setState({ ang, dist: d });
 }

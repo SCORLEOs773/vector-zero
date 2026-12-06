@@ -5,21 +5,23 @@ import {
   playDeath,
   playMatchEnd,
   playBeep,
+  playBoom,
   playRoundEnd,
 } from "../audio/audio";
-import { pickSite } from "./shared";
+import { pickSite, pickZone, botPositions } from "./shared";
 import { stopPlaying } from "./play";
 
-export type Mode = "deathmatch" | "spike";
+export type Mode = "deathmatch" | "spike" | "hotzone";
 export type Phase = "freeze" | "live" | "planted" | "roundEnd";
 export type Side = "attackers" | "defenders";
+export type ZoneStatus = "away" | "holding" | "contested";
 
 export const MAG_SIZE = 20;
 export const TARGET_HP = 100;
 export const PLAYER_HP = 100;
 export const RELOAD_MS = 1200;
-export const RESPAWN_MS = 5000; // bots (deathmatch)
-export const PLAYER_RESPAWN_MS = 3000; // (deathmatch)
+export const RESPAWN_MS = 5000; // bots (deathmatch, hot zones)
+export const PLAYER_RESPAWN_MS = 3000; // (deathmatch, hot zones)
 export const KILL_TARGET = 20;
 export const MATCH_SECONDS = 180;
 export const DASH_CD_MS = 6000;
@@ -27,7 +29,6 @@ export const DASH_CD_MS = 6000;
 // Spike Rush: 5 sectors, 3 lives
 export const LEVELS = 5;
 export const MAX_LOSSES = 3;
-export const FREEZE_S = 6;
 export const ROUND_END_S = 5;
 export const PLANT_S = 3;
 export const SECTORS = [
@@ -37,6 +38,15 @@ export const SECTORS = [
   "FRACTAL CORE",
   "ZERO POINT",
 ];
+
+// Hot Zones
+export const HZ_SECONDS = 180;
+export const HZ_BOTS = 6;
+export const ZONE_TARGET = 100; // zone points needed to win
+export const ZONE_RADIUS = 7;
+export const ZONE_RATE = 4; // points per second while holding the zone alone
+export const ZONE_MOVE_S = 25; // the zone relocates this often
+export const ZONE_KILL_BONUS = 3; // bonus points for killing a bot inside the zone
 
 export const levelOf = (atkWins: number) => Math.min(LEVELS, atkWins + 1);
 
@@ -64,7 +74,7 @@ export function difficultyFor(level: number): Difficulty {
     bots: Math.round(3 + t * 4), // 3 -> 7
     extra: Math.round(2 + t * 3), // 2 -> 5
     respawnPre: 16 - t * 8, // 16s -> 8s
-    respawnPost: 6 - t * 3.5, // 6s -> 2.5s
+    respawnPost: 8 - t * 5, // 8s -> 3s
     damage: Math.round(6 + t * 6), // 6 -> 12
     fireEvery: 1.1 - t * 0.45,
     notice: 0.7 - t * 0.35,
@@ -74,7 +84,7 @@ export function difficultyFor(level: number): Difficulty {
     speed: 1 + t * 0.3,
     liveS: Math.round(120 - t * 40), // 120s -> 80s
     fuseS: Math.round(40 - t * 10), // 40s -> 30s
-    defuseS: 6 - t * 2, // 6s -> 4s
+    defuseS: 8 - t * 3, // 8s -> 5s
   };
 }
 
@@ -121,17 +131,25 @@ type GameState = {
   defWins: number; // attempts lost
   roundWinner: Side | null;
   roundReason: string;
-  site: { x: number; z: number } | null;
+  site: { x: number; z: number } | null; // the node (spike) or the current hot zone
   diff: Difficulty;
   plantProgress: number;
   defuseProgress: number;
   inSite: boolean;
+  boomAt: number; // timestamp of the last detonation (0 = none)
+  defuseResetAt: number; // timestamp of the last time a defuser was killed
+  // hot zones
+  zoneScore: number;
+  zoneN: number; // increases every time the zone relocates
+  zoneStatus: ZoneStatus;
+  zoneLeft: number; // seconds until the zone moves
 
   tryShoot: () => boolean;
   reload: () => void;
   damageTarget: (id: string, dmg: number, head?: boolean) => void;
   damagePlayer: (dmg: number) => void;
   reviveBot: (id: string) => void;
+  addZoneScore: (n: number) => void;
   setTimeLeft: (n: number) => void;
   endMatch: () => void;
   resetMatch: () => void;
@@ -146,10 +164,11 @@ type GameState = {
 };
 
 function freshState(mode: Mode, matchId: number, respawnCount: number) {
-  const diff = difficultyFor(mode === "spike" ? 1 : 3);
+  const diff = difficultyFor(mode === "spike" ? 1 : mode === "hotzone" ? 2 : 3);
   return {
     mode,
-    phase: (mode === "spike" ? "freeze" : "live") as Phase,
+    // Spike Rush no longer has a prep phase: the sector starts immediately
+    phase: "live" as Phase,
     ammo: MAG_SIZE,
     reloading: false,
     score: 0,
@@ -165,7 +184,12 @@ function freshState(mode: Mode, matchId: number, respawnCount: number) {
     dead: false,
     lastHitAt: 0,
     respawnCount,
-    timeLeft: mode === "spike" ? FREEZE_S : MATCH_SECONDS,
+    timeLeft:
+      mode === "spike"
+        ? diff.liveS
+        : mode === "hotzone"
+          ? HZ_SECONDS
+          : MATCH_SECONDS,
     matchOver: false,
     matchId,
     dashReadyAt: 0,
@@ -174,11 +198,22 @@ function freshState(mode: Mode, matchId: number, respawnCount: number) {
     defWins: 0,
     roundWinner: null as Side | null,
     roundReason: "",
-    site: mode === "spike" ? pickSite() : null,
+    site:
+      mode === "spike"
+        ? pickSite()
+        : mode === "hotzone"
+          ? pickZone(null)
+          : null,
     diff,
     plantProgress: 0,
     defuseProgress: 0,
     inSite: false,
+    boomAt: 0,
+    defuseResetAt: 0,
+    zoneScore: 0,
+    zoneN: 0,
+    zoneStatus: "away" as ZoneStatus,
+    zoneLeft: ZONE_MOVE_S,
   };
 }
 
@@ -233,23 +268,41 @@ export const useGame = create<GameState>((set, get) => ({
 
     // Spike Rush: killing defenders never ends the sector. They respawn
     // (the Bot component handles that). Only the spike detonating clears it.
-    if (s.mode === "deathmatch") {
-      if (s.kills >= KILL_TARGET) {
-        get().endMatch();
-        return;
+    if (s.mode === "spike") return;
+
+    // Hot Zones: a bonus for killing a bot that is standing in the zone
+    if (s.mode === "hotzone" && s.site) {
+      const b = botPositions.get(id);
+      if (b && Math.hypot(b.x - s.site.x, b.z - s.site.z) < ZONE_RADIUS) {
+        get().addZoneScore(ZONE_KILL_BONUS);
       }
-      const matchAtKill = s.matchId;
-      setTimeout(() => {
-        if (get().matchId === matchAtKill) {
-          set((st) => ({ targetHp: { ...st.targetHp, [id]: TARGET_HP } }));
-        }
-      }, RESPAWN_MS);
     }
+
+    if (s.mode === "deathmatch" && s.kills >= KILL_TARGET) {
+      get().endMatch();
+      return;
+    }
+    if (get().matchOver) return;
+
+    const matchAtKill = s.matchId;
+    setTimeout(() => {
+      if (get().matchId === matchAtKill) {
+        set((st) => ({ targetHp: { ...st.targetHp, [id]: TARGET_HP } }));
+      }
+    }, RESPAWN_MS);
   },
 
   // Called by a Bot when it respawns in Spike Rush
   reviveBot: (id) =>
     set((s) => ({ targetHp: { ...s.targetHp, [id]: TARGET_HP } })),
+
+  addZoneScore: (n) => {
+    const s = get();
+    if (s.matchOver || s.mode !== "hotzone") return;
+    const next = Math.min(ZONE_TARGET, s.zoneScore + n);
+    set({ zoneScore: next, score: s.score + n * 10 });
+    if (next >= ZONE_TARGET) get().endMatch();
+  },
 
   damagePlayer: (dmg) => {
     const s = get();
@@ -284,7 +337,7 @@ export const useGame = create<GameState>((set, get) => ({
       }, delay);
     };
 
-    if (s.mode === "deathmatch") respawn(PLAYER_RESPAWN_MS);
+    if (s.mode !== "spike") respawn(PLAYER_RESPAWN_MS);
     else if (s.phase === "planted")
       respawn(5000); // the spike is down, so the fight goes on
     else get().endRound("defenders", "OPERATIVE ELIMINATED");
@@ -310,13 +363,15 @@ export const useGame = create<GameState>((set, get) => ({
     set((s) => {
       const diff = difficultyFor(levelOf(s.atkWins));
       return {
-        phase: "freeze" as Phase,
-        timeLeft: FREEZE_S,
+        phase: "live" as Phase, // no prep phase: the sector starts right away
+        timeLeft: diff.liveS,
         roundWinner: null,
         roundReason: "",
         plantProgress: 0,
         defuseProgress: 0,
         inSite: false,
+        boomAt: 0,
+        defuseResetAt: 0,
         targetHp: initialHp("spike", diff),
         playerHp: PLAYER_HP,
         dead: false,
@@ -361,6 +416,9 @@ export const useGame = create<GameState>((set, get) => ({
         get().endRound("defenders", "TIME EXPIRED: NODE NOT SPIKED");
         break;
       case "planted":
+        // BOOM: the visuals (Explosion.tsx, BoomOverlay.tsx) react to boomAt
+        playBoom();
+        set({ boomAt: performance.now() });
         get().endRound("attackers", "SPIKE DETONATED: SECTOR RESET");
         break;
       case "roundEnd":

@@ -49,6 +49,7 @@ const MODES: { id: Mode; name: string; desc: string }[] = [
     name: "SPIKE RUSH",
     desc: "5 SECTORS · FIND & PLANT · 3 LIVES",
   },
+  { id: "hotzone", name: "HOT ZONES", desc: "HOLD THE MOVING ZONE · 100 PTS" },
 ];
 
 export default function Menu() {

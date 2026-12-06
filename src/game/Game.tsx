@@ -15,6 +15,8 @@ import SpikeSystem from "./SpikeSystem";
 import SiteMarker from "./SiteMarker";
 import Origin from "./Origin";
 import TouchLook from "./TouchLook";
+import ZoneSystem from "./ZoneSystem";
+import Explosion from "./Explosion";
 
 export default function Game() {
   const sensitivity = useSettings((s) => s.sensitivity);
@@ -82,6 +84,8 @@ export default function Game() {
       <SpikeSystem />
       <TouchLook />
       <SiteMarker />
+      <ZoneSystem />
+      <Explosion />
       <Origin />
       <Suspense fallback={null}>
         <Physics gravity={[0, -22, 0]}>

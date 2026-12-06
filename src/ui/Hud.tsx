@@ -10,6 +10,10 @@ import {
   MAX_LOSSES,
   SECTORS,
   levelOf,
+  ZONE_TARGET,
+  ZONE_RATE,
+  HZ_SECONDS,
+  ZONE_MOVE_S,
 } from "../game/store";
 import { useNav, isTouchDevice } from "../game/play";
 
@@ -87,12 +91,12 @@ function Bar({ pct, color }: { pct: number; color: string }) {
   );
 }
 
-// Points toward the corrupted node
-function NavArrow() {
+// Points toward the corrupted node / hot zone
+function NavArrow({ label, top }: { label: string; top: number }) {
   const ang = useNav((s) => s.ang);
   const dist = useNav((s) => s.dist);
   return (
-    <div style={{ ...center, top: 104 }}>
+    <div style={{ ...center, top }}>
       <div
         style={{
           display: "inline-block",
@@ -106,7 +110,7 @@ function NavArrow() {
         ▲
       </div>
       <div style={{ fontSize: 12, letterSpacing: 3, opacity: 0.85 }}>
-        CORRUPTED NODE · {dist}M
+        {label} · {dist}M
       </div>
     </div>
   );
@@ -115,6 +119,7 @@ function NavArrow() {
 export default function Hud() {
   const mode = useGame((s) => s.mode);
   const phase = useGame((s) => s.phase);
+  const diff = useGame((s) => s.diff);
   const ammo = useGame((s) => s.ammo);
   const reloading = useGame((s) => s.reloading);
   const score = useGame((s) => s.score);
@@ -132,9 +137,14 @@ export default function Hud() {
   const roundReason = useGame((s) => s.roundReason);
   const plantProgress = useGame((s) => s.plantProgress);
   const defuseProgress = useGame((s) => s.defuseProgress);
+  const defuseResetAt = useGame((s) => s.defuseResetAt);
   const inSite = useGame((s) => s.inSite);
+  const zoneScore = useGame((s) => s.zoneScore);
+  const zoneStatus = useGame((s) => s.zoneStatus);
+  const zoneLeft = useGame((s) => s.zoneLeft);
 
   const spike = mode === "spike";
+  const hz = mode === "hotzone";
   const planted = spike && phase === "planted";
   const level = levelOf(atkWins);
   const lives = Math.max(0, MAX_LOSSES - defWins);
@@ -147,15 +157,23 @@ export default function Hud() {
     (spike && phase === "live" && timeLeft <= 15) ||
     (!spike && timeLeft <= 30);
   const timeColor = urgent ? "#ff4d6d" : "#e8f6ff";
+  const zoneColor =
+    zoneStatus === "holding"
+      ? "#00f0ff"
+      : zoneStatus === "contested"
+        ? "#ffd23f"
+        : "#ff2fd6";
 
   const phaseLabel =
-    phase === "freeze"
-      ? "PREPARING SECTOR"
-      : phase === "live"
-        ? "FIND THE NODE · PLANT THE SPIKE"
-        : phase === "planted"
-          ? "DEFEND THE SPIKE"
-          : "SECTOR RESULT";
+    phase === "live"
+      ? "FIND THE NODE · PLANT THE SPIKE"
+      : phase === "planted"
+        ? "DEFEND THE SPIKE"
+        : "SECTOR RESULT";
+
+  // The sector briefing shows for the first 5 seconds
+  const showSpikeBrief = spike && phase === "live" && timeLeft > diff.liveS - 5;
+  const showZoneBrief = hz && timeLeft > HZ_SECONDS - 5;
 
   return (
     <>
@@ -201,6 +219,10 @@ export default function Hud() {
               {"◇".repeat(defWins)}
             </div>
           </>
+        ) : hz ? (
+          <div style={{ fontSize: 11, letterSpacing: 4, opacity: 0.7 }}>
+            HOT ZONES · HOLD THE ZONE
+          </div>
         ) : (
           <div style={{ fontSize: 11, letterSpacing: 4, opacity: 0.6 }}>
             FIRST TO {KILL_TARGET} · {kills}/{KILL_TARGET}
@@ -208,9 +230,9 @@ export default function Hud() {
         )}
       </div>
 
-      {/* Briefing at the start of each sector */}
-      {spike && phase === "freeze" && (
-        <div style={{ ...center, top: "22%" }}>
+      {/* Briefings */}
+      {showSpikeBrief && (
+        <div style={{ ...center, top: "30%" }}>
           <div style={{ fontSize: 14, letterSpacing: 8, opacity: 0.7 }}>
             SECTOR 0{level}
           </div>
@@ -244,8 +266,41 @@ export default function Hud() {
           </div>
         </div>
       )}
+      {showZoneBrief && (
+        <div style={{ ...center, top: "30%" }}>
+          <div
+            style={{
+              fontSize: "clamp(24px, 5vw, 44px)",
+              fontWeight: 800,
+              letterSpacing: 6,
+              color: "#ff2fd6",
+              textShadow: "0 0 18px #ff2fd6",
+            }}
+          >
+            HOT ZONES
+          </div>
+          <div
+            style={{
+              fontSize: 13,
+              letterSpacing: 3,
+              opacity: 0.8,
+              marginTop: 10,
+              lineHeight: 1.7,
+            }}
+          >
+            STAND IN THE ZONE TO CAPTURE IT · {ZONE_TARGET} POINTS WINS
+            <br />
+            SENTINELS IN THE ZONE = CONTESTED = NO POINTS
+            <br />
+            THE ZONE MOVES EVERY {ZONE_MOVE_S} SECONDS
+          </div>
+        </div>
+      )}
 
-      {spike && phase === "live" && <NavArrow />}
+      {/* Spike Rush: nav arrow, plant prompt, defuse bar */}
+      {spike && phase === "live" && (
+        <NavArrow label="CORRUPTED NODE" top={104} />
+      )}
 
       {spike && phase === "live" && inSite && !dead && (
         <div style={{ ...center, top: "58%" }}>
@@ -280,7 +335,7 @@ export default function Hud() {
             }}
           >
             {defuseProgress > 0
-              ? "SENTINELS ARE DEFUSING!"
+              ? "A SENTINEL IS DEFUSING! KILL IT!"
               : "SENTINELS INBOUND · KEEP THEM OFF THE SPIKE"}
           </div>
           {defuseProgress > 0 && (
@@ -290,48 +345,110 @@ export default function Hud() {
           )}
         </div>
       )}
+      {planted && defuseResetAt > 0 && (
+        <div key={defuseResetAt} className="defuse-reset">
+          DEFUSER ELIMINATED · DEFUSE RESET
+        </div>
+      )}
 
-      {spike && phase === "roundEnd" && roundWinner && (
-        <div style={{ ...center, top: "30%" }}>
-          <div
-            style={{
-              fontSize: "clamp(28px, 6vw, 60px)",
-              fontWeight: 800,
-              letterSpacing: "0.18em",
-              color: roundWinner === "attackers" ? "#00f0ff" : "#ff4d6d",
-              textShadow: `0 0 24px ${roundWinner === "attackers" ? "#00f0ff" : "#ff4d6d"}`,
-            }}
-          >
-            {roundWinner === "attackers" ? "SECTOR CLEARED" : "ATTEMPT FAILED"}
-          </div>
-          <div
-            style={{
-              fontSize: 14,
-              letterSpacing: 5,
-              opacity: 0.8,
-              marginTop: 6,
-            }}
-          >
-            {roundReason}
+      {/* Hot Zones: capture bar, status and arrow */}
+      {hz && (
+        <div style={{ ...center, top: 84 }}>
+          <div style={{ display: "flex", justifyContent: "center" }}>
+            <div
+              style={{
+                width: 260,
+                height: 8,
+                background: "rgba(255,255,255,0.15)",
+              }}
+            >
+              <div
+                style={{
+                  width: `${(zoneScore / ZONE_TARGET) * 100}%`,
+                  height: "100%",
+                  background: zoneColor,
+                  boxShadow: `0 0 10px ${zoneColor}`,
+                  transition: "width 0.2s",
+                }}
+              />
+            </div>
           </div>
           <div
             style={{
               fontSize: 12,
               letterSpacing: 4,
-              opacity: 0.6,
-              marginTop: 10,
+              marginTop: 6,
+              color: zoneColor,
             }}
           >
-            {roundWinner === "attackers"
-              ? atkWins >= LEVELS
-                ? "ZERO POINT REACHED"
-                : "DESCENDING DEEPER INTO THE GRID..."
-              : lives > 0
-                ? "RECOMPILING OPERATIVE..."
-                : "THE GRID COLLAPSES"}
+            ZONE {zoneScore}/{ZONE_TARGET} ·{" "}
+            {zoneStatus === "holding"
+              ? `HOLDING +${ZONE_RATE}/S`
+              : zoneStatus === "contested"
+                ? "CONTESTED · CLEAR THE SENTINELS"
+                : "ENTER THE HOT ZONE"}
+          </div>
+          <div
+            style={{
+              fontSize: 11,
+              letterSpacing: 3,
+              opacity: 0.6,
+              marginTop: 2,
+            }}
+          >
+            ZONE MOVES IN {zoneLeft}S
           </div>
         </div>
       )}
+      {hz && zoneStatus === "away" && <NavArrow label="HOT ZONE" top={150} />}
+
+      {/* Spike Rush round result (the detonation has its own banner) */}
+      {spike &&
+        phase === "roundEnd" &&
+        roundWinner &&
+        !roundReason.startsWith("SPIKE DETONATED") && (
+          <div style={{ ...center, top: "30%" }}>
+            <div
+              style={{
+                fontSize: "clamp(28px, 6vw, 60px)",
+                fontWeight: 800,
+                letterSpacing: "0.18em",
+                color: roundWinner === "attackers" ? "#00f0ff" : "#ff4d6d",
+                textShadow: `0 0 24px ${roundWinner === "attackers" ? "#00f0ff" : "#ff4d6d"}`,
+              }}
+            >
+              {roundWinner === "attackers"
+                ? "SECTOR CLEARED"
+                : "ATTEMPT FAILED"}
+            </div>
+            <div
+              style={{
+                fontSize: 14,
+                letterSpacing: 5,
+                opacity: 0.8,
+                marginTop: 6,
+              }}
+            >
+              {roundReason}
+            </div>
+            <div
+              style={{
+                fontSize: 12,
+                letterSpacing: 4,
+                opacity: 0.6,
+                marginTop: 10,
+              }}
+            >
+              {roundWinner === "attackers"
+                ? atkWins >= LEVELS
+                  ? "ZERO POINT REACHED"
+                  : "DESCENDING DEEPER INTO THE GRID..."
+                : lives > 0
+                  ? "RECOMPILING OPERATIVE..."
+                  : "THE GRID COLLAPSES"}
+            </div>
+          </div>
+        )}
 
       {/* Score and K/D */}
       <div
